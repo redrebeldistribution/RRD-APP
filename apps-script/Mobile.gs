@@ -14,7 +14,9 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.46';
+var MOBILE_VERSION = 'm1.47';
+/* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
+ * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
 var STATION_FORMATION = 'TST', MAX_APPAREILS_FORMATION = 50;   // les codes de la station de test servent à la formation : plusieurs téléphones avec le même code (propriétaire, 26/11/2026)
 /* Pilote des ventes (écran « Vente » du téléphone, propriétaire 28/11/2026) : seulement la station de formation pour l'essai.
@@ -102,6 +104,9 @@ function apiMobile_(action, b) {
     if (action === 'enregistrer') return ok_(enregistrerAppareil_(b));
     if (action === 'demandeStation') return ok_(demandeStation_(b.payload || {}));   // formulaire public du site redrebel.us (pas de code)
     if (action === 'honneur') return ok_(honneurPublic_());   // site redrebel.us : équipe et employé(e) du mois confirmés (pas de code)
+    if (action === 'demandeLivraison') return ok_(demandeLivraison_(b.payload || {}));   // m1.47 : site, demande de livraison en vrac
+    if (action === 'postes') return ok_(postesPublic_());                                // m1.47 : site, offres d'emploi
+    if (action === 'candidature') return ok_(candidature_(b.payload || {}));             // m1.47 : site, candidature (CV facultatif)
     var app = appareil_(b.jeton);
     var payload = b.payload || {};
     switch (action) {
@@ -164,7 +169,7 @@ function enregistrerAppareil_(b) {
     if (String(ligne.jeton || '').trim() && !memeTel) throw new UserError('Ce code a déjà été utilisé sur un autre téléphone. Demandez un nouveau code à la direction.', 'CODE_UTILISE');
     var st = role ? null : stations_().filter(function (s) { return String(s.code) === String(ligne.station).trim() && estVrai_(s.actif); })[0];
     if (!role && !st) throw new UserError('La station de ce code n\'existe pas ou est inactive.', 'CODE');
-    if (!role && b.web) throw new UserError('La version web est réservée à la direction et à la comptabilité. Pour une station, installez l\'application Android.', 'CODE');
+    // m1.47 (propriétaire, 28/11/2026) : une station peut utiliser la version web si elle doit passer par un iPhone pour un temps (un téléphone par code, comme d'habitude).
     var jeton = jetonAleatoire_();
     majCellule_(APPAREILS, ligne._ligne, 'jeton', jeton);
     majCellule_(APPAREILS, ligne._ligne, 'appareil_id', String(b.appareil_id || '').slice(0, 160));
@@ -302,6 +307,7 @@ function initMobile_(app) {
     base.jours.push({ date: d, envoyes: j.map(function (r) { return { ref: r.ref, periode: String(r.periode || '') }; }), periodes: per,
       prerempli: per.length ? prerempliPour(d, j, per[0]) : null });
   }
+  base.bordereaux_attendus = st.code === STATION_FORMATION ? [] : depManquantsStation_(st.code);   // m1.47 : dépôts sans photo de bordereau (sans montant)
   if (st.code === STATION_FORMATION && tstDepuis_()) {   // m1.45 : premier jour, rien à rattraper ; le téléphone vide ce qu'il garde d'avant
     base.jours = [];
     base.tst_depuis = tstDepuis_(); base.tst_depuis_txt = Utilities.formatDate(new Date(tstDepuis_()), TZ, 'yyyy-MM-dd HH:mm:ss');
@@ -648,6 +654,20 @@ function direction_(app, sous, p) {
     case 'honneurConfirmer': exiger_(ctx, ['management']); return honneurConfirmer_(ctx, p);
     case 'ventes': exiger_(ctx, ['management', 'accounting']); return ventesBureau_(p);
     case 'honneurRetirer': exiger_(ctx, ['management']); return honneurRetirer_(ctx, p);
+    case 'alertes': exiger_(ctx, ['management', 'accounting']); return alertes_();
+    case 'depots': exiger_(ctx, ['management', 'accounting']); return depControle_(Math.min(60, Math.max(7, Number(p.jours) || 21)));
+    case 'camTransfertConfirmer': exiger_(ctx, ['management']); return camTransfertConfirmer_(ctx, p);
+    case 'livraisons': exiger_(ctx, ['management', 'accounting']); return livListe_();
+    case 'livStatut': exiger_(ctx, ['management']); return livStatut_(ctx, p);
+    case 'rh': exiger_(ctx, ['management', 'accounting']); return rhBureau_(ctx);
+    case 'rhPoste': exiger_(ctx, ['management']); return rhPoste_(ctx, p);
+    case 'rhCandidature': exiger_(ctx, ['management']); return rhCandidature_(ctx, p);
+    case 'rhEmbaucher': exiger_(ctx, ['management']); return rhEmbaucher_(ctx, p);
+    case 'rhEmploye': exiger_(ctx, ['management']); return rhEmploye_(ctx, p);
+    case 'rhEvenement': exiger_(ctx, ['management']); return rhEvenement_(ctx, p);
+    case 'rhEvenementAnnuler': exiger_(ctx, ['management']); return rhEvenementAnnuler_(ctx, p);
+    case 'rhDossier': exiger_(ctx, ['management', 'accounting']); return rhDossier_(ctx, p);
+    case 'rhFichier': exiger_(ctx, ['management', 'accounting']); return rhFichier_(p);
     default: throw new UserError('Action inconnue.');
   }
 }
@@ -1308,7 +1328,7 @@ var CCL_DEFAUT = 'DEFAUT';   // ligne spéciale : prix pour un client qui n'a pa
 var COP_ONGLET = 'Camion (app)';
 var COP_ENTETES = ['id', 'genre', 'date', 'camion', 'client_id', 'client', 'gallons', 'prix_gal', 'montant', 'paye', 'credit', 'devise', 'bon_no', 'fournisseur', 'detail',
   'lat', 'lon', 'precision_m', 'pris_le', 'recu_le', 'fichier_id', 'appareil', 'cid', 'annule', 'note'];
-var COP_GENRES = ['livraison', 'paiement', 'chargement', 'achat', 'photo'];   // photo = preuve (compteur ou station du client, autre) pour une réclamation
+var COP_GENRES = ['livraison', 'paiement', 'chargement', 'achat', 'photo', 'transfert', 'reception'];   // m1.47 : transfert = propane donné à un autre camion ; reception = le camion qui reçoit confirme   // photo = preuve (compteur ou station du client, autre) pour une réclamation
 var CAM_PHOTOS = ['Compteur du client', 'Station du client', 'Autre'];
 var CAM_FOURNISSEURS = ['Sodigaz', 'Haiti Propane', 'Autre'];
 /* Prix et montants des livraisons : dans la monnaie des rapports de fermeture (CURRENCY), comme sur les bons du camion.
@@ -1447,7 +1467,9 @@ function camInit_(app) {
     })
       .sort(function (a, b) { return a.nom.toLowerCase() < b.nom.toLowerCase() ? -1 : 1; }),
     prix_defaut: defaut ? defaut.prix : 0, historique: hist, fournisseurs: CAM_FOURNISSEURS, types_photo: CAM_PHOTOS, devises: camDevises_(),
-    jour: ops.filter(function (o) { return o.camion === cam.code && o.date === auj; }).map(camPourTel_), rapports: camRapportsTel_(cam.code, ops) };
+    jour: ops.filter(function (o) { return o.camion === cam.code && o.date === auj; }).map(camPourTel_), rapports: camRapportsTel_(cam.code, ops),
+    autres_camions: camions_().filter(function (c) { return c.actif && (test ? c.code === CAM_TEST : c.code !== CAM_TEST && c.code !== cam.code); }).map(function (c) { return { code: 'CAM:' + c.code, nom: c.nom }; }),
+    a_recevoir: camTransferts_(ops).filter(function (t) { return t.vers === cam.code && !t.recu && t.date >= msgJour_(-14); }).map(function (t) { var s = camDe_(t.de); return { id: t.id, date: t.date, heure: t.heure, de: s ? s.nom : t.de, gallons: t.gallons }; }) };
 }
 /** Une opération envoyée par le téléphone d'un camion. Le prix vient toujours du bureau ; le chauffeur ne tape que les gallons. */
 function camEnvoyer_(app, p) {
@@ -1499,6 +1521,22 @@ function camEnvoyer_(app, p) {
     var cp = camClients_().filter(function (x) { return x.id === String(p.client_id || '') && x.id !== CCL_DEFAUT; })[0];
     l.client = cp ? cp.nom : String(p.client || '').trim().slice(0, 80); l.client_id = cp ? cp.id : '';
     l.detail = CAM_PHOTOS.indexOf(String(p.detail)) >= 0 ? String(p.detail) : 'Autre';
+  } else if (genre === 'transfert') {   // m1.47 : propane donné à un autre camion
+    var vers = camDe_(String(p.vers || ''));
+    if (!vers) throw new UserError('Choisissez le camion qui reçoit.');
+    if ((vers.code === CAM_TEST) !== (cam.code === CAM_TEST)) throw new UserError('Le camion de test ne fait de transferts qu\'avec lui-même.');
+    if (vers.code === cam.code && cam.code !== CAM_TEST) throw new UserError('Choisissez un autre camion.');
+    l.client_id = 'CAM:' + vers.code; l.client = vers.nom;
+    l.gallons = nombre(p.gallons, 'Nombre de gallons', true);
+    if (l.gallons > 20000) throw new UserError('Plus de 20 000 gallons : vérifiez le chiffre.');
+  } else if (genre === 'reception') {   // m1.47 : le camion qui reçoit confirme les gallons d'un transfert
+    var trs = camTransferts_(camOps_(8000)), tr = trs.filter(function (x) { return x.id === String(p.transfert || '') || x.cid === String(p.transfert || ''); })[0];
+    if (!tr || tr.vers !== cam.code) throw new UserError('Transfert introuvable pour ce camion. Actualisez l\'écran.');
+    if (tr.recu) return { recu: true, deja: true, cid: cid };
+    var src = camDe_(tr.de) || { code: tr.de, nom: tr.de };
+    l.client_id = 'CAM:' + src.code; l.client = src.nom; l.bon_no = tr.id;
+    l.gallons = nombre(p.gallons, 'Nombre de gallons reçus', true);
+    if (Math.abs(l.gallons - (Number(tr.gallons) || 0)) >= 1) note = (note ? note + ' ; ' : '') + 'Écart : ' + tr.gallons + ' gal envoyés, ' + l.gallons + ' reçus';
   } else if (genre === 'chargement') {
     l.fournisseur = String(p.fournisseur || '').trim().slice(0, 60);
     if (!l.fournisseur) throw new UserError('Choisissez le fournisseur.');
@@ -1540,17 +1578,21 @@ function camListe_(p) {
   var toutes = camOps_(8000), lesClients = camClients_(), soldes = camGroupes_(camSoldes_(lesClients, toutes));
   var ops = toutes.filter(function (o) { return o.date >= du && o.date <= au && (filtre ? o.camion === filtre : o.camion !== CAM_TEST); })
     .sort(function (a, b) { return a.pris_le < b.pris_le ? 1 : -1; });
-  var t = { livre: 0, charge: 0, montant: 0, paye: 0, credit: 0, encaisse: 0, sans_prix: 0, achats: {} };
+  var t = { livre: 0, charge: 0, montant: 0, paye: 0, credit: 0, encaisse: 0, sans_prix: 0, achats: {}, tr_envoye: 0, tr_recu: 0 };
   ops.forEach(function (o) {
     if (o.annule) return;
     if (o.genre === 'livraison') { t.livre += Number(o.gallons) || 0; if (o.montant === '') t.sans_prix++; else { t.montant += o.montant; t.paye += Number(o.paye) || 0; t.credit += Number(o.credit) || 0; } }
     else if (o.genre === 'chargement') t.charge += Number(o.gallons) || 0;
+    else if (o.genre === 'transfert') t.tr_envoye += Number(o.gallons) || 0;
+    else if (o.genre === 'reception') t.tr_recu += Number(o.gallons) || 0;
     else if (o.genre === 'paiement') { if (o.devise === CURRENCY) t.encaisse += Number(o.montant) || 0; else t.achats['Paiements reçus en ' + o.devise] = (t.achats['Paiements reçus en ' + o.devise] || 0) + (Number(o.montant) || 0); }
     else if (o.genre === 'achat') t.achats[o.devise] = (t.achats[o.devise] || 0) + (Number(o.montant) || 0);
   });
   return { du: du, au: au, aujourdhui: auj, camion: filtre, camions: cams, totaux: t, devise: CURRENCY, rapports: camRapportsVue_(du, au, filtre), stations: stations_().filter(function (s) { return estVrai_(s.actif); }).map(function (s) { return { code: String(s.code), nom: String(s.nom) }; }),
     clients: lesClients.map(function (c) { return { id: c.id, nom: c.nom, prix: c.prix, station: c.station, actif: c.actif, groupe: c.groupe, depart: c.depart, depart_le: c.depart_le, depart_source: c.depart_source }; }),
     soldes: soldes,
+    transferts: camTransferts_(toutes).filter(function (x) { return (x.date >= du && x.date <= au) || !x.recu; }).filter(function (x) { return filtre ? (x.de === filtre || x.vers === filtre) : x.de !== CAM_TEST; })
+      .map(function (x) { x.de_nom = noms[x.de] || x.de; return x; }),
     ops: ops.map(function (o) { var x = camPourTel_(o); x.id = o.id; x.camion_nom = noms[o.camion] || o.camion; x.fichier = o.fichier_id; x.lat = o.lat; x.lon = o.lon; x.prec = o.prec; x.annule = o.annule; x.note = o.note; return x; }) };
 }
 /** Le bureau crée un client ou change son prix (aussi le prix par défaut, id = DEFAUT). Le changement ne touche pas les livraisons déjà reçues. */
@@ -1623,12 +1665,12 @@ function camAnnuler_(ctx, p) {
 var CRP_ONGLET = 'Rapports camion (app)';
 var CRP_ENTETES = ['id', 'date', 'camion', 'employes', 'charge_gal', 'livre_gal', 'nb_livraisons', 'montant_livraisons', 'recu_livraisons', 'credit', 'paiements_recus', 'achats',
   'autres_monnaies', 'argent_attendu', 'argent_remis', 'difference', 'sans_prix', 'note', 'fait_le', 'recu_le', 'fichier_id', 'appareil', 'cid', 'annule',
-  'depose', 'depose_pour', 'depose_par', 'remis_bureau', 'remis_bureau_a', 'en_main', 'en_main_par'];
+  'depose', 'depose_pour', 'depose_par', 'remis_bureau', 'remis_bureau_a', 'en_main', 'en_main_par', 'transfert_envoye_gal', 'transfert_recu_gal'];
 /* Où est l'argent de la journée (m1.27, propriétaire, 27/11/2026) : déposé à la banque, remis au bureau, ou gardé en main — chaque montant avec
  * le nom de la personne qui a l'argent. « argent_remis » reste le total des trois. Un rapport d'avant m1.27 n'a que le total : le détail reste vide. */
 /** Totaux d'un camion pour un jour, dans la monnaie des rapports. Les gourdes sont converties (5 gourdes = 1 dollar haïtien) ; les dollars US sont listés à part. */
 function camTotauxJour_(ops, camion, date) {
-  var t = { charge: 0, livre: 0, nb: 0, montant: 0, recu: 0, credit: 0, paiements: 0, achats: 0, autres: {}, sans_prix: 0 };
+  var t = { charge: 0, livre: 0, nb: 0, montant: 0, recu: 0, credit: 0, paiements: 0, achats: 0, autres: {}, sans_prix: 0, tr_envoye: 0, tr_recu: 0 };
   var conv = function (o, signe) {   // montant dans la monnaie des rapports, ou null (à lister à part)
     if (o.devise === CURRENCY) return Number(o.montant) || 0;
     if (o.devise === 'HTG' && CURRENCY === 'dollars haïtiens') return Math.round((Number(o.montant) || 0) / 5 * 100) / 100;
@@ -1637,11 +1679,13 @@ function camTotauxJour_(ops, camion, date) {
   ops.forEach(function (o) {
     if (o.annule || o.camion !== camion || o.date !== date) return;
     if (o.genre === 'chargement') t.charge += Number(o.gallons) || 0;
+    else if (o.genre === 'transfert') t.tr_envoye += Number(o.gallons) || 0;   // m1.47 : pas d'argent, seulement du propane
+    else if (o.genre === 'reception') t.tr_recu += Number(o.gallons) || 0;
     else if (o.genre === 'livraison') { t.nb++; t.livre += Number(o.gallons) || 0; if (o.montant === '') t.sans_prix++; else { t.montant += o.montant; t.credit += Number(o.credit) || 0; } t.recu += Number(o.paye) || 0; }
     else if (o.genre === 'paiement') { var p = conv(o, 1); if (p !== null) t.paiements += p; }
     else if (o.genre === 'achat') { var a = conv(o, -1); if (a !== null) t.achats += a; }
   });
-  ['charge', 'livre', 'montant', 'recu', 'credit', 'paiements', 'achats'].forEach(function (k) { t[k] = Math.round(t[k] * 100) / 100; });
+  ['charge', 'livre', 'montant', 'recu', 'credit', 'paiements', 'achats', 'tr_envoye', 'tr_recu'].forEach(function (k) { t[k] = Math.round(t[k] * 100) / 100; });
   t.attendu = Math.round((t.recu + t.paiements - t.achats) * 100) / 100;
   return t;
 }
@@ -1709,7 +1753,7 @@ function camRapport_(app, p) {
     camEntetes_(sh, CRP_ENTETES);
     sh.appendRow([id, date, cam.code, employes, t.charge, t.livre, t.nb, t.montant, t.recu, t.credit, t.paiements, t.achats, Object.keys(t.autres).map(function (k) { return k + ' : ' + t.autres[k]; }).join(' ; '),
       t.attendu, remis, Math.round((t.attendu - remis) * 100) / 100, t.sans_prix, String(p.note || '').slice(0, 300), Utilities.formatDate(fait, TZ, 'yyyy-MM-dd HH:mm:ss'), Utilities.formatDate(recu, TZ, 'yyyy-MM-dd HH:mm:ss'), fid, app.id, cid, '',
-      ou.depose, ou.depose_pour, ou.depose_par, ou.bureau, ou.bureau_qui, ou.main, ou.main_qui]);
+      ou.depose, ou.depose_pour, ou.depose_par, ou.bureau, ou.bureau_qui, ou.main, ou.main_qui, t.tr_envoye, t.tr_recu]);
     if (detail) try {
       argEntrees_('CAM:' + cam.code, cam.nom, date, id, [{ lieu: 'depot', montant: ou.depose, tenu_par: ou.depose_par, pour: ou.depose_pour }, { lieu: 'bureau', montant: ou.bureau, tenu_par: ou.bureau_qui }, { lieu: 'main', montant: ou.main, tenu_par: ou.main_qui }], app.id, fid);
     } catch (e) { console.error(e && e.stack || e); }   // le rapport est déjà enregistré : le registre d'argent ne doit pas le faire échouer
@@ -2420,4 +2464,554 @@ function ventesBureau_(p) {
   });
   return { du: du, au: au, aujourdhui: auj, station: st, devise: CURRENCY, stations: VENTE_PILOTE.map(function (c) { return { code: c, nom: noms[c] || c }; }), jours: jours,
     credit: Object.keys(credit).map(function (k) { var x = credit[k]; x.gallons = ar(x.gallons); x.montant = ar(x.montant); return x; }).sort(function (a, b) { return b.montant - a.montant; }) };
+}
+
+/* ============================ m1.47 (propriétaire, 28/11/2026) ============================
+ * 1. Dépôts : chaque dépôt écrit dans un rapport de fermeture est rapproché d'un bordereau (5 gourdes = 1 HTD).
+ * 2. Rappels automatiques en créole aux stations (textes approuvés par le propriétaire le 28/11/2026, mot pour mot) :
+ *    - 8 h 45, jour de banque : trop de cash dans la caisse (dernier rapport au-dessus du seuil) → rappel de dépôt ;
+ *    - 18 h 45 : rapport de fermeture envoyé trop tôt (10 min ou plus avant l'heure de fermeture) → rappel des heures.
+ *    Au plus 3 messages de routine par station et par jour (le rappel de dépôt est P1, il ne compte pas).
+ *    Courriel P1 à la direction quand un dépôt n'est pas confirmé. Jamais de montant dans un message aux stations.
+ * 3. Transferts de propane d'un camion à un autre : le camion qui donne l'écrit (gallons, photo, GPS), celui qui reçoit confirme ;
+ *    le bureau peut confirmer à la place. Un écart entre les deux chiffres est une alerte.
+ * 4. Alertes : une page du tableau de bord réunit ce que les courriels du soir disaient, pour la direction.
+ * 5. Site redrebel.us : demande de livraison en vrac, offres d'emploi et candidatures (avec CV).
+ * 6. RH : postes, candidatures, employés, dossier de chaque employé (embauche, affectation, congés, formation, avertissements, sortie).
+ */
+var ACTIVITE_ID = '1m__plbPUBIIQ0DTUE55-Ks0vx68mNH3i2-UZDZNBEv4';   // classeur « Activity Log » (Envoi bordereaux, Digest du soir)
+var DEP_SEUIL = 10000, DEP_SEUILS = { M83: 20000 };                // en HTD : 50 000 HTG (Mahotière 83 : 100 000 HTG), règle d'avant
+var DEP_FERIES = ['2026-01-01', '2026-01-02', '2026-02-17', '2026-04-03', '2026-05-01', '2026-05-18', '2026-08-15', '2026-10-17', '2026-11-01', '2026-11-02', '2026-11-18', '2026-12-25',
+  '2027-01-01', '2027-01-02', '2027-02-09', '2027-03-26', '2027-05-01', '2027-05-18', '2027-05-27', '2027-08-14', '2027-08-15', '2027-09-20'];
+var DEP_APRESMIDI = ['2026-02-16', '2026-12-24', '2026-12-31', '2027-02-08'];   // banque fermée l'après-midi : compté comme fermé
+var TXT_DEPOT = 'Bonjou! Nou gen twòp kach nan mikwosant lan. Pa bliye fè depo avan labank fèmen aprè midi a. Mèsi! ';
+var TXT_DEPOT_VEILLE = 'Bonjou! Nou gen twòp kòb kach nan mikwosant lan. Al fè depo jodi a avan labank fèmen, paske l ap fèmen demen. Mèsi !';
+var TXT_TOT = 'Bonswa. Nou remake rapò jounen an pa rive nan lè li dwe rive a, n ap raple nou ke biznis lan ouvri a 6è nan matin e li femen a 5:30 nan aswè. Tanpri respekte lè sa yo chak jou, li enpòtan pou nou tout. Mèsi pou bon konprann nou.';
+var AUTO_PAR = 'Automatique';
+var DIR_COURRIELS = ['redrebeldistribution@gmail.com', 'estima.elisana@gmail.com'];
+
+function n147_(v) { var x = Number(String(v === null || v === undefined ? '' : v).replace(/[\s  ,]/g, '')); return isFinite(x) ? x : 0; }
+function jFr_(d) { return String(d || '').split('-').reverse().join('/'); }
+function banqueOuverte_(d) {
+  var j = new Date(d + 'T12:00:00Z').getUTCDay();
+  return j !== 0 && DEP_FERIES.indexOf(d) < 0 && DEP_APRESMIDI.indexOf(d) < 0;
+}
+function stationsSuivies_() { return stations_().filter(function (s) { return estVrai_(s.actif) && String(s.code) !== STATION_FORMATION; }); }
+function heureSoumis_(v) {   // « 2026-11-28 5:56:54 » ou une date → « 05:56 »
+  if (v instanceof Date) return Utilities.formatDate(v, TZ, 'HH:mm');
+  var m = String(v || '').match(/(\d{1,2}):(\d{2})/); return m ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
+}
+function jourSoumis_(v) { return v instanceof Date ? Utilities.formatDate(v, TZ, 'yyyy-MM-dd') : String(v || '').slice(0, 10); }
+
+/* ---------------- 1. Dépôts et bordereaux ---------------- */
+function envoiBordereauxTelegram_() {   // bordereaux d'avant l'application (onglet « Envoi bordereaux »), en gourdes, sans station
+  try {
+    var sh = SpreadsheetApp.openById(ACTIVITE_ID).getSheetByName('Envoi bordereaux');
+    if (!sh || sh.getLastRow() < 2) return [];
+    return sh.getRange(2, 1, sh.getLastRow() - 1, 12).getValues().map(function (r, i) {
+      return { ligne: i + 2, fournisseur: String(r[1] || ''), date: phJour_(r[2]), montant: n147_(r[3]), devise: String(r[4] || 'HTG'), numero: String(r[7] || ''), source: String(r[11] || '') };
+    }).filter(function (b) { return b.montant > 0 && b.date && !/\(app\)|application/i.test(b.source); });
+  } catch (e) { console.error(e); return []; }
+}
+/** Rapproche les dépôts des rapports et les bordereaux. Résultat par dépôt : ok, manque (aucun bordereau), ecart (montant différent), usd (à vérifier). */
+function depControle_(jours, sansTelegram) {
+  var auj = msgJour_(0), du = msgJour_(-(jours || 21)), noms = {};
+  stations_().forEach(function (s) { noms[String(s.code)] = String(s.nom); });
+  var raps = rapportsEffectifs_().filter(function (r) { var c = String(r.station); return !estAnnule(r) && c !== STATION_FORMATION && iso(r.date_rapport) >= du && n147_(r.bank_deposit) > 0; })
+    .map(function (r) { return { ref: String(r.ref), station: String(r.station), date: iso(r.date_rapport), periode: String(r.periode || ''), depot: n147_(r.bank_deposit), employe: String(r.employe || '') }; })
+    .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  var bds = bdLire_(5000).filter(function (b) { return b.station !== STATION_FORMATION && b.date_depot >= sugPlus_(du, -3); })
+    .map(function (b) { return { cle: 'A' + b.cid, station: b.station, date: b.date_depot, montant: b.montant, devise: b.devise, beneficiaire: b.beneficiaire, numero: b.numero, fichier: b.fichier_id, pris: false }; });
+  var tg = (sansTelegram ? [] : envoiBordereauxTelegram_()).filter(function (b) { return b.date >= sugPlus_(du, -3); })
+    .map(function (b) { return { cle: 'T' + b.ligne, station: '', date: b.date, montant: b.montant, devise: b.devise, beneficiaire: b.fournisseur, numero: b.numero, fichier: '', pris: false }; });
+  var enHtd = function (b) { return b.devise === 'HTG' ? Math.round(b.montant / 5 * 100) / 100 : b.devise === 'HTD' ? b.montant : null; };
+  var dansFenetre = function (b, d) { return b.date >= sugPlus_(d, -1) && b.date <= sugPlus_(d, 3); };
+  var out = raps.map(function (r) {
+    var x = { ref: r.ref, station: r.station, nom: noms[r.station] || r.station, date: r.date, periode: r.periode, depot: r.depot, employe: r.employe, statut: 'manque', bordereaux: [], ecart: '' };
+    var siens = bds.filter(function (b) { return !b.pris && b.station === r.station && dansFenetre(b, r.date); });
+    var un = siens.filter(function (b) { return enHtd(b) !== null && Math.abs(enHtd(b) - r.depot) < 1; })[0]
+      || tg.filter(function (b) { return !b.pris && dansFenetre(b, r.date) && enHtd(b) !== null && Math.abs(enHtd(b) - r.depot) < 1; })[0];
+    if (un) { un.pris = true; x.statut = 'ok'; x.bordereaux = [un]; return x; }
+    var memeJour = siens.filter(function (b) { return enHtd(b) !== null; }), somme = memeJour.reduce(function (s, b) { return s + enHtd(b); }, 0);
+    if (memeJour.length > 1 && Math.abs(somme - r.depot) < 1) { memeJour.forEach(function (b) { b.pris = true; }); x.statut = 'ok'; x.bordereaux = memeJour; return x; }
+    var usd = siens.filter(function (b) { return b.devise === 'USD'; });
+    if (usd.length) { usd.forEach(function (b) { b.pris = true; }); x.statut = 'usd'; x.bordereaux = usd; return x; }
+    if (siens.length) { siens.forEach(function (b) { b.pris = true; }); x.statut = 'ecart'; x.bordereaux = siens; x.ecart = Math.round((somme - r.depot) * 100) / 100; return x; }
+    return x;
+  });
+  var seuls = bds.filter(function (b) { return !b.pris && b.date >= du; }).map(function (b) { return { station: b.station, nom: noms[b.station] || b.station, date: b.date, montant: b.montant, devise: b.devise, beneficiaire: b.beneficiaire, numero: b.numero, fichier: b.fichier }; });
+  out.forEach(function (x) { x.bordereaux = x.bordereaux.map(function (b) { return { date: b.date, montant: b.montant, devise: b.devise, beneficiaire: b.beneficiaire, numero: b.numero, fichier: b.fichier, telegram: b.cle.charAt(0) === 'T' }; }); x.jours = sugJours_(x.date, auj); });
+  return { du: du, au: auj, devise: CURRENCY, depots: out.reverse(), bordereaux_seuls: seuls };
+}
+/** Pour le téléphone d'une station : dépôts de ses rapports qui attendent encore la photo du bordereau (sans montant, 10 derniers jours). */
+function depManquantsStation_(code) {
+  try {
+    return depControle_(10, true).depots.filter(function (d) { return d.station === code && d.statut === 'manque' && d.date >= '2026-11-25' && d.date < msgJour_(0); })
+      .map(function (d) { return { date: d.date, periode: d.periode }; });
+  } catch (e) { console.error(e); return []; }
+}
+
+/* ---------------- 2. Rappels automatiques (déclencheur toutes les 15 min) ---------------- */
+function installerRappels147() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'rappelsAuto') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('rappelsAuto').timeBased().everyMinutes(15).create();
+  return 'Déclencheur « rappelsAuto » installé (toutes les 15 minutes) : rappel de dépôt à 8 h 45, rappel des heures à 18 h 45, courriel P1 si un dépôt n\'est pas confirmé.';
+}
+function rappelsAuto() {
+  var props = PropertiesService.getScriptProperties(), auj = msgJour_(0), hm = Utilities.formatDate(new Date(), TZ, 'HH:mm');
+  if (props.getProperty('RAPPELS_ARRET') === 'oui') return;
+  if (hm >= '08:45' && hm < '12:00' && props.getProperty('RAPPEL_MATIN') !== auj) { props.setProperty('RAPPEL_MATIN', auj); try { rappelsMatin_(auj); } catch (e) { console.error(e && e.stack || e); } }
+  if (hm >= '18:45' && hm < '23:00' && props.getProperty('RAPPEL_SOIR') !== auj) { props.setProperty('RAPPEL_SOIR', auj); try { rappelsSoir_(auj); } catch (e) { console.error(e && e.stack || e); } }
+}
+function msgAuto_(code, texte, routine) {   // un message automatique pour une station, une seule fois par jour pour le même texte
+  var auj = msgJour_(0), l = msgLire_().filter(function (m) { return m.actif && m.date === auj && (m.cible === code || m.cible === 'TOUS'); });
+  if (l.some(function (m) { return m.cible === code && m.texte === texte.trim(); })) return false;
+  if (routine && l.filter(function (m) { return m.type === 'conseil' || m.par === AUTO_PAR; }).length >= 3) return false;   // plafond : 3 messages de routine par jour
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var id = msgLire_().reduce(function (mx, m) { return Math.max(mx, m.id); }, 0) + 1;
+    msgFeuille_(true).appendRow([id, maintenant_(), AUTO_PAR, code, auj, Utilities.formatDate(new Date(), TZ, 'HH:mm').replace(':', 'h'), 'message', texte, 'oui']);
+  } finally { lock.releaseLock(); }
+  return true;
+}
+function dernierRapportDe_(code, raps) {
+  var l = raps.filter(function (r) { return String(r.station) === code && !estAnnule(r); }).sort(function (a, b) {
+    var da = iso(a.date_rapport), db = iso(b.date_rapport); if (da !== db) return da < db ? -1 : 1;
+    return (ORDRE_PERIODE[String(a.periode || '')] || 0) - (ORDRE_PERIODE[String(b.periode || '')] || 0);
+  });
+  return l.length ? l[l.length - 1] : null;
+}
+function rappelsMatin_(auj) {
+  var envoyes = [], raps = rapportsEffectifs_();
+  if (banqueOuverte_(auj)) {
+    var demainFerme = !banqueOuverte_(sugPlus_(auj, 1));
+    stationsSuivies_().forEach(function (s) {
+      var code = String(s.code), r = dernierRapportDe_(code, raps), seuil = DEP_SEUILS[code] || DEP_SEUIL;
+      if (!r || iso(r.date_rapport) < sugPlus_(auj, -4) || n147_(r.counted_cash) <= seuil) return;
+      if (msgAuto_(code, demainFerme ? TXT_DEPOT_VEILLE : TXT_DEPOT, false)) envoyes.push(code);
+    });
+    if (envoyes.length) pushReveiller_();
+  }
+  journal_({ id: 'AUTO', nom: AUTO_PAR }, 'rappel-depot', envoyes.join(',') || 'aucun');
+  // Courriel P1 (direction seulement) : dépôts sans bordereau depuis plus d'un jour, et caisse au-dessus du seuil depuis 2 jours de banque.
+  var dep = depControle_(10).depots.filter(function (d) { return (d.statut === 'manque' || d.statut === 'ecart') && d.date <= sugPlus_(auj, -2); });
+  var lourdes = [], jb = [], d = sugPlus_(auj, -1);
+  while (jb.length < 2 && d > sugPlus_(auj, -10)) { if (banqueOuverte_(d)) jb.push(d); d = sugPlus_(d, -1); }
+  if (jb.length === 2) stationsSuivies_().forEach(function (s) {
+    var code = String(s.code), seuil = DEP_SEUILS[code] || DEP_SEUIL;
+    var r = dernierRapportDe_(code, raps.filter(function (x) { return iso(x.date_rapport) <= jb[1]; }));
+    if (!r || iso(r.date_rapport) < sugPlus_(jb[1], -3) || n147_(r.counted_cash) <= seuil) return;
+    var depuis = raps.filter(function (x) { return String(x.station) === code && !estAnnule(x) && iso(x.date_rapport) >= jb[1]; });
+    var preuve = depuis.some(function (x) { return n147_(x.bank_deposit) > 0 || n147_(x.counted_cash) <= seuil; }) || bdLire_(3000).some(function (b) { return b.station === code && b.date_depot >= jb[1]; });
+    if (!preuve) lourdes.push({ nom: String(s.nom), date: iso(r.date_rapport), caisse: n147_(r.counted_cash) });
+  });
+  if (!dep.length && !lourdes.length) return;
+  var f = function (x) { return Number(x).toLocaleString('fr-FR').replace(/ | /g, ' '); };
+  var corps = 'RRD – Dépôts à vérifier (P1)\n\n';
+  if (dep.length) corps += 'Dépôts écrits dans un rapport, sans bordereau correspondant :\n' + dep.map(function (x) {
+    return '• ' + x.nom + ' – rapport du ' + jFr_(x.date) + ' : dépôt ' + f(x.depot) + ' HTD' + (x.statut === 'ecart' ? ' (bordereau(x) reçu(s) pour un autre montant, écart ' + f(x.ecart) + ' HTD)' : ' (aucun bordereau)');
+  }).join('\n') + '\n\n';
+  if (lourdes.length) corps += 'Caisse au-dessus du seuil sans dépôt depuis 2 jours de banque :\n' + lourdes.map(function (x) { return '• ' + x.nom + ' – caisse ' + f(x.caisse) + ' HTD au rapport du ' + jFr_(x.date); }).join('\n') + '\n\n';
+  corps += 'Détail : application RRD, tableau de bord, onglet « 🚨 Alertes ». Aucun message n\'a été envoyé aux stations pour ces points.';
+  p1APoster_('RRD – P1 – Dépôts à vérifier – ' + jFr_(auj), corps);
+  journal_({ id: 'AUTO', nom: AUTO_PAR }, 'P1-depots', dep.length + ' dépôt(s), ' + lourdes.length + ' caisse(s)');
+}
+/* Ce projet n'a pas le droit d'envoyer des courriels : le P1 est posé dans l'onglet « P1 à envoyer » du classeur Activity Log,
+ * et le projet « RRD AUTOMATISATIONS » (qui a Gmail) l'envoie à son passage de chaque heure, puis note l'heure d'envoi. */
+function p1APoster_(sujet, corps) {
+  try {
+    var ss = SpreadsheetApp.openById(ACTIVITE_ID), sh = ss.getSheetByName('P1 à envoyer');
+    if (!sh) { sh = ss.insertSheet('P1 à envoyer'); sh.appendRow(['cree_le', 'a', 'sujet', 'corps', 'envoye_le', 'source']); sh.setFrozenRows(1); }
+    sh.appendRow([maintenant_(), DIR_COURRIELS.join(','), sujet, corps, '', 'RRD – Rapport de fermeture (Mobile.gs ' + MOBILE_VERSION + ')']);
+  } catch (e) { console.error(e && e.stack || e); }
+}
+function rappelsSoir_(auj) {
+  var fermeture = prop_('HEURE_FERMETURE') || '17:30';
+  if (fermeture !== '17:30') return;   // le texte approuvé dit 5:30 ; avec un autre horaire, pas de message (il faudrait un nouveau texte approuvé)
+  var limite = Utilities.formatDate(new Date(new Date('2000-01-01T' + fermeture + ':00Z').getTime() - 10 * 60000), 'UTC', 'HH:mm'), envoyes = [];
+  var raps = rapportsEffectifs_().filter(function (r) { return !estAnnule(r) && iso(r.date_rapport) === auj; });
+  stationsSuivies_().forEach(function (s) {
+    var code = String(s.code); if (code === 'M83') return;   // Mahotière : jamais (règle d'avant)
+    var siens = raps.filter(function (r) { return String(r.station) === code && String(r.periode || '') !== 'AM'; });
+    if (!siens.length) return;
+    var tot = siens.every(function (r) { return jourSoumis_(r.soumis_le) === auj && heureSoumis_(r.soumis_le) && heureSoumis_(r.soumis_le) < limite; });
+    if (tot && msgAuto_(code, TXT_TOT, true)) envoyes.push(code);
+  });
+  if (envoyes.length) pushReveiller_();
+  journal_({ id: 'AUTO', nom: AUTO_PAR }, 'rappel-heures', envoyes.join(',') || 'aucun');
+}
+
+/* ---------------- 3. Transferts d'un camion à un autre ---------------- */
+function camTransferts_(ops) {   // chaque transfert avec sa réception (ou non)
+  var rec = {}; ops.forEach(function (o) { if (o.genre === 'reception' && !o.annule && o.bon_no) rec[o.bon_no] = o; });
+  return ops.filter(function (o) { return o.genre === 'transfert' && !o.annule; }).map(function (o) {
+    var r = rec[o.id] || null, dest = String(o.client_id || '').replace(/^CAM:/, '');
+    return { id: o.id, cid: o.cid, date: o.date, heure: o.pris_le.slice(11, 16), de: o.camion, vers: dest, vers_nom: o.client, gallons: o.gallons, fichier: o.fichier_id, note: o.note,
+      recu: !!r, recu_gal: r ? r.gallons : '', recu_le: r ? r.pris_le : '', recu_par: r ? (r.detail === 'confirmé par le bureau' ? 'bureau' : 'camion') : '', recu_fichier: r ? r.fichier_id : '',
+      ecart: r ? Math.round(((Number(r.gallons) || 0) - (Number(o.gallons) || 0)) * 100) / 100 : '' };
+  });
+}
+function camTransfertConfirmer_(ctx, p) {
+  var ops = camOps_(8000), t = camTransferts_(ops).filter(function (x) { return x.id === String(p.id || ''); })[0];
+  if (!t) throw new UserError('Transfert introuvable.');
+  if (t.recu) throw new UserError('Ce transfert est déjà confirmé.');
+  var gal = Number(phNombre_(String(p.gallons || '')));
+  if (!(gal > 0)) throw new UserError('Écrivez les gallons reçus.');
+  var motif = String(p.note || '').trim().slice(0, 150);
+  if (!motif) throw new UserError('Écrivez comment vous savez que le camion a reçu ce propane (ex. appel du chauffeur, photo reçue).');
+  var src = camDe_(t.de) || { nom: t.de }, lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var sh = camFeuille_(COP_ONGLET, COP_ENTETES), n = sh.getLastRow(), now = maintenant_();
+    sh.appendRow(['C' + Utilities.formatDate(new Date(), TZ, 'yyMMdd') + '-' + n, 'reception', msgJour_(0), t.vers, 'CAM:' + t.de, src.nom, gal, '', '', '', '', CURRENCY, t.id, '', 'confirmé par le bureau', '', '', '', now, now, '', ctx.id, 'BUR' + Date.now().toString(36), '',
+      'Confirmé par ' + ctx.nom + ' : ' + motif]);
+    journal_(ctx, 'camion-transfert-confirme', t.id + ' ' + gal + ' gal');
+  } finally { lock.releaseLock(); }
+  return camListe_(p.vue || {});
+}
+
+/* ---------------- 4. Alertes (tableau de bord) ---------------- */
+function alertes_() {
+  var auj = msgJour_(0), hier = msgJour_(-1), hm = Utilities.formatDate(new Date(), TZ, 'HH:mm'), out = { calcule_le: maintenant_(), aujourdhui: auj, sections: [] };
+  var ajouter = function (titre, niveau, lignes, onglet) { if (lignes.length) out.sections.push({ titre: titre, niveau: niveau, lignes: lignes, onglet: onglet || '' }); };
+  var essai = function (f) { try { f(); } catch (e) { console.error(e && e.stack || e); out.sections.push({ titre: 'Erreur de calcul', niveau: 'P3', lignes: [String(e && e.message || e)] }); } };
+  var raps = rapportsEffectifs_().filter(function (r) { return !estAnnule(r); });
+  essai(function () {   // rapports manquants
+    var l = [];
+    stationsSuivies_().forEach(function (s) {
+      var code = String(s.code), dern = dernierRapportDe_(code, raps), dd = dern ? iso(dern.date_rapport) : '';
+      if (dd < hier) l.push(String(s.nom) + ' : pas de rapport depuis ' + (dd ? 'le ' + jFr_(dd) : 'toujours') + (dd ? ' (' + sugJours_(dd, auj) + ' jours)' : ''));
+      else if (dd === hier && hm >= '18:30') l.push(String(s.nom) + ' : rapport d\'aujourd\'hui pas encore reçu');
+    });
+    ajouter('Rapports de fermeture manquants', 'P1', l, 'rapports');
+  });
+  essai(function () {   // dépôts
+    var c = depControle_(14), l = [];
+    c.depots.filter(function (d) { return d.statut !== 'ok' && d.date < auj; }).forEach(function (d) {
+      l.push(d.nom + ' – ' + jFr_(d.date) + ' : dépôt ' + d.depot + ' HTD ' + (d.statut === 'manque' ? 'sans bordereau' : d.statut === 'usd' ? '— bordereau en USD, à vérifier' : '— bordereau(x) d\'un autre montant (écart ' + d.ecart + ' HTD)'));
+    });
+    c.bordereaux_seuls.forEach(function (b) { l.push(b.nom + ' – ' + jFr_(b.date) + ' : bordereau ' + b.montant + ' ' + b.devise + ' (' + b.beneficiaire + ') sans dépôt dans un rapport'); });
+    ajouter('Dépôts et bordereaux', 'P1', l, 'bordereaux');
+  });
+  essai(function () {   // argent à confirmer (remis au bureau, en main)
+    var a = argListe_(), l = a.ouverts.filter(function (x) { return x.jours >= 2; }).slice(0, 30).map(function (x) {
+      return x.nom + ' – ' + jFr_(x.date) + ' : ' + x.ouvert + ' HTD ' + (x.lieu === 'depot' ? 'déposé (à vérifier)' : x.lieu === 'bureau' ? 'remis au bureau' : 'gardé en main') + ' par ' + x.tenu_par + ' — ' + x.jours + ' jours';
+    });
+    ajouter('Argent pas encore confirmé (2 jours ou plus)', 'P2', l, 'argent');
+  });
+  essai(function () {   // camions
+    var ops = camOps_(8000), l = [];
+    camTransferts_(ops).filter(function (t) { return t.de !== CAM_TEST && (!t.recu || t.ecart); }).forEach(function (t) {
+      var dn = (camDe_(t.de) || { nom: t.de }).nom;
+      if (!t.recu && sugJours_(t.date, auj) >= 1) l.push('Transfert ' + dn + ' → ' + t.vers_nom + ' du ' + jFr_(t.date) + ' : ' + t.gallons + ' gal, pas encore confirmé par le camion qui reçoit');
+      else if (t.recu && Math.abs(t.ecart) >= 1) l.push('Transfert ' + dn + ' → ' + t.vers_nom + ' du ' + jFr_(t.date) + ' : ' + t.gallons + ' gal envoyés, ' + t.recu_gal + ' reçus (écart ' + t.ecart + ')');
+    });
+    camRapportsVue_(msgJour_(-7), hier, '').filter(function (r) { return !r.fait; }).forEach(function (r) { l.push(r.camion_nom + ' – ' + jFr_(r.date) + ' : opérations sans rapport du jour'); });
+    camRapportsVue_(msgJour_(-7), hier, '').filter(function (r) { return r.fait && Math.abs(Number(r.difference) || 0) >= 1; }).forEach(function (r) { l.push(r.camion_nom + ' – ' + jFr_(r.date) + ' : écart d\'argent ' + r.difference + ' HTD'); });
+    ajouter('Camions', 'P2', l, 'camion');
+  });
+  essai(function () {   // photos et manomètre du jour
+    var ps = photosSuivi_({}), l = [];
+    ps.stations.filter(function (s) { return s.suivie && s.code !== STATION_FORMATION; }).forEach(function (s) {
+      var m = [];
+      if (s.manquantes && s.manquantes.length) m.push(s.manquantes.length + ' heure(s) de photos manquante(s)');
+      if (s.jauge.ouvManque) m.push('manomètre d\'ouverture');
+      if (s.jauge.ferManque) m.push('manomètre de fermeture');
+      if (m.length) l.push(s.nom + ' : ' + m.join(', '));
+    });
+    ajouter('Photos d\'aujourd\'hui', 'P3', l, 'photos');
+  });
+  essai(function () {   // demandes du site
+    var l = [], st = demandesListe_().nouvelles, lv = livListe_().nouvelles, cd = rhLire_(RHC).filter(function (c) { return c.statut === 'nouvelle'; }).length;
+    if (st) l.push(st + ' demande(s) pour ouvrir une station');
+    if (lv) l.push(lv + ' demande(s) de livraison en vrac');
+    if (cd) l.push(cd + ' candidature(s) à regarder');
+    ajouter('Demandes reçues par le site', 'P2', l, 'demandes');
+  });
+  essai(function () {   // lignes P1/P2 du « Digest du soir » (contrôles automatiques), 2 derniers jours
+    var sh = SpreadsheetApp.openById(ACTIVITE_ID).getSheetByName('Digest du soir'); if (!sh || sh.getLastRow() < 2) return;
+    var n = sh.getLastRow(), from = Math.max(2, n - 300), v = sh.getRange(from, 1, n - from + 1, Math.min(8, sh.getLastColumn())).getValues(), l = [];
+    v.forEach(function (r) {
+      var d = r[0] instanceof Date ? Utilities.formatDate(r[0], TZ, 'yyyy-MM-dd') : String(r[0]).slice(0, 10), txt = r.slice(1).map(String).join(' ').replace(/\s+/g, ' ').trim();
+      if (d >= hier && /\bP[12]\b/.test(txt)) l.push(jFr_(d) + ' – ' + txt.slice(0, 220));
+    });
+    ajouter('Contrôles automatiques (P1/P2)', 'P2', l.slice(-25), '');
+  });
+  var ordre = { P1: 0, P2: 1, P3: 2 }; out.sections.sort(function (a, b) { return ordre[a.niveau] - ordre[b.niveau]; });
+  out.total = out.sections.reduce(function (s, x) { return s + x.lignes.length; }, 0);
+  return out;
+}
+
+/* ---------------- 5. Site redrebel.us : livraison en vrac ---------------- */
+var LIV_ONGLET = 'Demandes livraison (site)';
+var LIV_ENTETES = ['id', 'recu_le', 'nom', 'entreprise', 'telephone', 'email', 'zone', 'genre', 'gallons', 'frequence', 'message', 'langue', 'statut', 'suivi_par', 'suivi_le', 'note'];
+var LIV_GENRES = { commerce: 'commerce / restaurant', industrie: 'industrie / usine', station: 'station de remplissage', institution: 'école, hôpital, institution', maison: 'maison / résidence', autre: 'autre' };
+var LIV_FREQ = { une: 'une seule fois', semaine: 'chaque semaine', mois: 'chaque mois', besoin: 'selon le besoin' };
+function limitePublic_(cle, max) {
+  var cache = CacheService.getScriptCache(), k = cle + '_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMddHH'), n = Number(cache.get(k) || 0);
+  if (n >= max) throw new UserError('trop', 'TROP');
+  cache.put(k, String(n + 1), 3700);
+}
+function demandeLivraison_(p) {
+  if (String(p.site || '').trim()) return { recu: true };   // piège à robots
+  var nom = dmsTexte_(p.nom, 80), ent = dmsTexte_(p.entreprise, 80), tel = telPropre_(p.telephone), mail = dmsTexte_(p.email, 80), zone = dmsTexte_(p.zone, 80), msg = dmsTexte_(p.message, 1000);
+  var genre = LIV_GENRES[String(p.genre || '')] || '', freq = LIV_FREQ[String(p.frequence || '')] || '', gal = dmsTexte_(p.gallons, 20), langue = ['fr', 'ht', 'en'].indexOf(String(p.langue)) >= 0 ? String(p.langue) : 'fr';
+  if (nom.length < 2) throw new UserError('nom', 'INVALIDE');
+  if (String(tel).replace(/[^0-9]/g, '').length < 8) throw new UserError('telephone', 'INVALIDE');
+  if (zone.length < 2) throw new UserError('zone', 'INVALIDE');
+  if (mail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail.replace(/^’/, ''))) throw new UserError('email', 'INVALIDE');
+  if (!genre) throw new UserError('genre', 'INVALIDE');
+  limitePublic_('liv', 30);
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var sh = camFeuille_(LIV_ONGLET, LIV_ENTETES), der = sh.getLastRow(), deja = false;
+    if (der >= 2) sh.getRange(Math.max(2, der - 19), 1, Math.min(20, der - 1), 7).getValues().forEach(function (r) {
+      var le = r[1] instanceof Date ? Utilities.formatDate(r[1], TZ, 'yyyy-MM-dd HH:mm:ss') : String(r[1]);
+      if (String(r[4]) === tel && String(r[6]) === zone && le.slice(0, 13) === maintenant_().slice(0, 13)) deja = true;
+    });
+    if (!deja) sh.appendRow(['DL-' + Utilities.formatDate(new Date(), TZ, 'yyMMdd-HHmmss') + '-' + Math.floor(Math.random() * 90 + 10), maintenant_(), nom, ent, tel, mail, zone, genre, gal, freq, msg, langue, 'nouvelle', '', '', '']);
+  } finally { lock.releaseLock(); }
+  return { recu: true };
+}
+function livListe_() {
+  var sh = camFeuille_(LIV_ONGLET, LIV_ENTETES);
+  var l = camLignes_(sh, LIV_ENTETES.length).map(function (r, i) {
+    var o = { ligne: i + 2 }; LIV_ENTETES.forEach(function (k, j) { o[k] = r[j] instanceof Date ? Utilities.formatDate(r[j], TZ, 'yyyy-MM-dd HH:mm:ss') : String(r[j] === null ? '' : r[j]); }); return o;
+  }).filter(function (o) { return o.id; }).reverse();
+  return { livraisons: l, statuts: DMS_STATUTS, nouvelles: l.filter(function (o) { return o.statut === 'nouvelle'; }).length };
+}
+function livStatut_(ctx, p) {
+  var st = String(p.statut || ''), note = dmsTexte_(p.note, 300);
+  if (DMS_STATUTS.indexOf(st) < 0) throw new UserError('Statut inconnu.');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var d = livListe_().livraisons.filter(function (x) { return x.id === String(p.id || ''); })[0];
+    if (!d) throw new UserError('Demande introuvable. Actualisez la page.');
+    camFeuille_(LIV_ONGLET, LIV_ENTETES).getRange(d.ligne, 13, 1, 4).setValues([[st, ctx.nom, maintenant_(), note ? (d.note ? d.note + ' ; ' : '') + note : d.note]]);
+    journal_(ctx, 'demande-livraison', d.id + ' → ' + st);
+  } finally { lock.releaseLock(); }
+  return livListe_();
+}
+
+/* ---------------- 6. Ressources humaines ---------------- */
+var RHP = { nom: 'RH Postes', entetes: ['id', 'cree_le', 'par', 'titre', 'genre', 'lieu', 'description', 'exigences', 'titre_ht', 'description_ht', 'titre_en', 'description_en', 'ouvert', 'ferme_le', 'note'] };
+var RHC = { nom: 'RH Candidatures', entetes: ['id', 'recu_le', 'poste_id', 'poste', 'nom', 'telephone', 'email', 'zone', 'experience', 'permis', 'disponible', 'message', 'langue', 'cv_id', 'cv_nom', 'accord',
+  'statut', 'entretien_le', 'score', 'notes', 'suivi_par', 'suivi_le', 'employe_id', 'source'] };
+var RHE = { nom: 'RH Employés', entetes: ['id', 'cree_le', 'par', 'nom', 'prenom', 'telephone', 'email', 'poste', 'affectation', 'date_embauche', 'statut', 'date_depart', 'motif_depart', 'contact_urgence',
+  'salaire', 'devise', 'periodicite', 'accueil', 'candidature_id', 'notes', 'modifie_le', 'modifie_par'] };
+var RHD = { nom: 'RH Dossier', entetes: ['id', 'le', 'par', 'employe_id', 'type', 'date', 'debut', 'fin', 'detail', 'fichier_id', 'fichier_nom', 'annule'] };
+var RH_GENRES = ['Pompiste-caissier(ère)', 'Chauffeur de camion-citerne', 'Aide-chauffeur', 'Gérant(e) de station', 'Bureau / comptabilité', 'Entretien / mécanique', 'Autre'];
+var RH_STATUTS_C = ['nouvelle', 'présélection', 'entretien', 'retenue', 'embauchée', 'refusée', 'archivée'];
+var RH_STATUTS_E = ['actif', 'en congé', 'suspendu', 'parti'];
+var RH_EVENEMENTS = ['embauche', 'affectation', 'formation', 'félicitation', 'avertissement', 'retard', 'absence', 'congé', 'maladie', 'salaire', 'document', 'note', 'sortie'];
+var RH_ACCUEIL = [['contrat', 'Contrat signé'], ['piece', 'Pièce d\'identité (copie)'], ['photo', 'Photo'], ['urgence', 'Contact en cas d\'urgence'], ['code', 'Code de l\'application RRD'],
+  ['securite', 'Formation sécurité propane'], ['caisse', 'Formation caisse et rapport'], ['uniforme', 'Uniforme / badge']];
+var RH_FICHIERS = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' };
+
+function rhFeuille_(def) { var sh = camFeuille_(def.nom, def.entetes); camEntetes_(sh, def.entetes); return sh; }
+function rhLire_(def) {
+  var sh = rhFeuille_(def);
+  return camLignes_(sh, def.entetes.length).map(function (r, i) {
+    var o = { ligne: i + 2 }; def.entetes.forEach(function (k, j) { o[k] = r[j] instanceof Date ? Utilities.formatDate(r[j], TZ, k === 'le' || /_le$/.test(k) ? 'yyyy-MM-dd HH:mm:ss' : 'yyyy-MM-dd') : String(r[j] === null ? '' : r[j]); }); return o;
+  }).filter(function (o) { return o.id; });
+}
+function rhEcrire_(def, ligne, o) { rhFeuille_(def).getRange(ligne, 1, 1, def.entetes.length).setValues([def.entetes.map(function (k) { return o[k] === undefined ? '' : o[k]; })]); }
+function rhAjouter_(def, o) { rhFeuille_(def).appendRow(def.entetes.map(function (k) { return o[k] === undefined ? '' : o[k]; })); }
+function rhId_(prefixe, l) { var mx = 0; l.forEach(function (x) { var m = String(x.id).match(/(\d+)$/); if (m) mx = Math.max(mx, Number(m[1])); }); return prefixe + ('000' + (mx + 1)).slice(-4); }
+function rhT_(v, max) { return dmsTexte_(v, max); }
+function telPropre_(v) { return String(v === undefined || v === null ? '' : v).replace(/[^0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30); }   // chiffres seulement : jamais « + » au début (formule)
+function rhDate_(v) { var s = String(v || '').trim(); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
+function rhDossierDrive_(sous) {
+  var props = PropertiesService.getScriptProperties(), cle = 'RH_DOSSIER_' + sous, id = props.getProperty(cle);
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) { } }
+  var racine = null, rid = props.getProperty('RH_RACINE');
+  if (rid) { try { racine = DriveApp.getFolderById(rid); } catch (e) { } }
+  if (!racine) { racine = DriveApp.createFolder('RRD – Ressources humaines (privé)'); props.setProperty('RH_RACINE', racine.getId()); }
+  var it = racine.getFoldersByName(sous), d = it.hasNext() ? it.next() : racine.createFolder(sous);
+  props.setProperty(cle, d.getId()); return d;
+}
+function rhFichierGarder_(dataUrl, sous, nomBase, desc) {   // renvoie [id, nom] ou ['', ''] ; PDF, JPG ou PNG, 4 Mo au plus
+  var m = String(dataUrl || '').match(/^data:([a-z\/]+);base64,(.+)$/);
+  if (!m) return ['', ''];
+  if (!RH_FICHIERS[m[1]]) throw new UserError('fichier', 'FICHIER');
+  var octets = Utilities.base64Decode(m[2]);
+  if (octets.length > 4 * 1024 * 1024) throw new UserError('fichier', 'FICHIER');
+  var nom = nomBase.replace(/[^\wÀ-ÿ .-]+/g, '_').slice(0, 80) + '.' + RH_FICHIERS[m[1]];
+  var f = rhDossierDrive_(sous).createFile(Utilities.newBlob(octets, m[1], nom));
+  f.setDescription(desc); return [f.getId(), nom];
+}
+
+/** Public : postes ouverts, pour la page « Emplois » du site (sans le lieu, qui reste interne : pas de ville sur le site). */
+function postesPublic_() {
+  var cache = CacheService.getScriptCache(), c = cache.get('postes_public');
+  if (c) return JSON.parse(c);
+  var o = { postes: rhLire_(RHP).filter(function (x) { return estVrai_(x.ouvert); }).map(function (x) {
+    return { id: x.id, genre: x.genre, titre: { fr: x.titre, ht: x.titre_ht, en: x.titre_en }, description: { fr: x.description, ht: x.description_ht, en: x.description_en }, exigences: x.exigences };
+  }) };
+  try { cache.put('postes_public', JSON.stringify(o), 600); } catch (e) { }
+  return o;
+}
+/** Public : une candidature envoyée par le site (CV facultatif). */
+function candidature_(p) {
+  if (String(p.site || '').trim()) return { recu: true };
+  var nom = rhT_(p.nom, 80), tel = telPropre_(p.telephone), mail = rhT_(p.email, 80), zone = rhT_(p.zone, 80), exp = rhT_(p.experience, 1000), msg = rhT_(p.message, 1000);
+  var permis = ['oui', 'non'].indexOf(String(p.permis)) >= 0 ? String(p.permis) : '', dispo = rhT_(p.disponible, 60), langue = ['fr', 'ht', 'en'].indexOf(String(p.langue)) >= 0 ? String(p.langue) : 'fr';
+  if (nom.length < 2) throw new UserError('nom', 'INVALIDE');
+  if (String(tel).replace(/[^0-9]/g, '').length < 8) throw new UserError('telephone', 'INVALIDE');
+  if (mail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail.replace(/^’/, ''))) throw new UserError('email', 'INVALIDE');
+  if (zone.length < 2) throw new UserError('zone', 'INVALIDE');
+  if (p.accord !== true) throw new UserError('accord', 'INVALIDE');
+  var postes = rhLire_(RHP), poste = postes.filter(function (x) { return x.id === String(p.poste_id || '') && estVrai_(x.ouvert); })[0];
+  var titre = poste ? poste.titre : (RH_GENRES.indexOf(String(p.genre || '')) >= 0 ? 'Candidature spontanée – ' + p.genre : 'Candidature spontanée');
+  limitePublic_('cand', 40);
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var l = rhLire_(RHC), hier = Utilities.formatDate(new Date(Date.now() - 864e5), TZ, 'yyyy-MM-dd HH:mm:ss');
+    if (l.some(function (c) { return c.telephone === tel && c.poste === titre && c.recu_le >= hier; })) return { recu: true, deja: true };
+    var id = rhId_('CA-', l), cv = rhFichierGarder_(p.cv, 'Candidatures', id + ' ' + nom, 'Candidature ' + id + ' — ' + nom + ' — ' + titre);
+    rhAjouter_(RHC, { id: id, recu_le: maintenant_(), poste_id: poste ? poste.id : '', poste: titre, nom: nom, telephone: tel, email: mail, zone: zone, experience: exp, permis: permis, disponible: dispo,
+      message: msg, langue: langue, cv_id: cv[0], cv_nom: cv[1], accord: 'oui ' + maintenant_(), statut: 'nouvelle', source: 'site redrebel.us' });
+  } finally { lock.releaseLock(); }
+  return { recu: true };
+}
+
+/** Tableau de bord : tout le RH. La comptabilité voit tout (salaires compris) mais ne change rien. */
+function rhBureau_(ctx) {
+  var noms = {}; stations_().forEach(function (s) { noms[String(s.code)] = String(s.nom); }); camions_().forEach(function (c) { noms['CAM:' + c.code] = '🚚 ' + c.nom; }); noms.BUREAU = 'Bureau';
+  var emp = rhLire_(RHE), dos = rhLire_(RHD).filter(function (d) { return !estVrai_(d.annule); }), auj = msgJour_(0);
+  var parEmp = {}; dos.forEach(function (d) { (parEmp[d.employe_id] = parEmp[d.employe_id] || []).push(d); });
+  return {
+    peut_modifier: ctx.role === 'management', aujourdhui: auj,
+    genres: RH_GENRES, statuts_c: RH_STATUTS_C, statuts_e: RH_STATUTS_E, evenements: RH_EVENEMENTS, accueil: RH_ACCUEIL,
+    affectations: stations_().filter(function (s) { return estVrai_(s.actif) && String(s.code) !== STATION_FORMATION; }).map(function (s) { return { code: String(s.code), nom: String(s.nom) }; })
+      .concat(camions_().filter(function (c) { return c.actif && c.code !== CAM_TEST; }).map(function (c) { return { code: 'CAM:' + c.code, nom: '🚚 ' + c.nom }; })).concat([{ code: 'BUREAU', nom: 'Bureau' }]),
+    postes: rhLire_(RHP).reverse(),
+    candidatures: rhLire_(RHC).reverse().map(function (c) { c.a_cv = !!c.cv_id; delete c.cv_id; return c; }),
+    employes: emp.map(function (e) {
+      var ev = parEmp[e.id] || [], conge = ev.filter(function (d) { return (d.type === 'congé' || d.type === 'maladie') && d.debut && d.debut <= auj && (!d.fin || d.fin >= auj); })[0];
+      e.affectation_nom = noms[e.affectation] || e.affectation; e.nb_dossier = ev.length; e.en_conge = conge ? (conge.fin ? 'jusqu\'au ' + jFr_(conge.fin) : 'oui') : '';
+      e.avertissements = ev.filter(function (d) { return d.type === 'avertissement' && d.date >= msgJour_(-365); }).length;
+      e.anciennete_j = e.date_embauche ? sugJours_(e.date_embauche, auj) : '';
+      return e;
+    }).sort(function (a, b) { return (a.statut === 'parti') - (b.statut === 'parti') || (a.affectation_nom < b.affectation_nom ? -1 : a.affectation_nom > b.affectation_nom ? 1 : (a.nom < b.nom ? -1 : 1)); })
+  };
+}
+function rhPoste_(ctx, p) {
+  var titre = rhT_(p.titre, 100), genre = RH_GENRES.indexOf(String(p.genre)) >= 0 ? String(p.genre) : 'Autre';
+  if (titre.length < 3) throw new UserError('Écrivez le titre du poste.');
+  if (/\b(carrefour|gona[iï]ves|l[ée]og[âa]ne|jacmel|mirago[âa]ne|petit-go[âa]ve|diquini|mahoti[èe]re|delmas|thor|arcachon)\b/i.test([p.titre, p.description, p.titre_ht, p.description_ht, p.titre_en, p.description_en, p.exigences].join(' ')))
+    throw new UserError('Pas de nom de ville ou de station dans le texte publié sur le site (règle du propriétaire). Mettez le lieu dans la case « Lieu (interne) ».');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var l = rhLire_(RHP), x = l.filter(function (y) { return y.id === String(p.id || ''); })[0], ouvert = p.ouvert === false ? 'non' : 'oui';
+    var o = x || { id: rhId_('PO-', l), cree_le: maintenant_(), par: ctx.nom };
+    o.titre = titre; o.genre = genre; o.lieu = rhT_(p.lieu, 80); o.description = rhT_(p.description, 1500); o.exigences = rhT_(p.exigences, 800);
+    o.titre_ht = rhT_(p.titre_ht, 100); o.description_ht = rhT_(p.description_ht, 1500); o.titre_en = rhT_(p.titre_en, 100); o.description_en = rhT_(p.description_en, 1500);
+    if (o.ouvert === 'oui' && ouvert === 'non') o.ferme_le = maintenant_(); if (ouvert === 'oui') o.ferme_le = '';
+    o.ouvert = ouvert;
+    if (x) rhEcrire_(RHP, x.ligne, o); else rhAjouter_(RHP, o);
+    journal_(ctx, 'rh-poste', o.id + ' ' + titre + ' (' + ouvert + ')');
+  } finally { lock.releaseLock(); }
+  try { CacheService.getScriptCache().remove('postes_public'); } catch (e) { }
+  return rhBureau_(ctx);
+}
+function rhCandidature_(ctx, p) {
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var c = rhLire_(RHC).filter(function (y) { return y.id === String(p.id || ''); })[0];
+    if (!c) throw new UserError('Candidature introuvable.');
+    if (p.statut !== undefined) { if (RH_STATUTS_C.indexOf(String(p.statut)) < 0 || String(p.statut) === 'embauchée') throw new UserError('Statut impossible ici (pour embaucher, utilisez « Embaucher »).'); c.statut = String(p.statut); }
+    if (p.entretien_le !== undefined) c.entretien_le = /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/.test(String(p.entretien_le)) ? String(p.entretien_le) : '';
+    if (p.score !== undefined) c.score = ['', '1', '2', '3', '4', '5'].indexOf(String(p.score)) >= 0 ? String(p.score) : c.score;
+    var note = rhT_(p.note, 500); if (note) c.notes = (c.notes ? c.notes + ' | ' : '') + msgJour_(0) + ' ' + ctx.nom + ' : ' + note;
+    c.suivi_par = ctx.nom; c.suivi_le = maintenant_();
+    rhEcrire_(RHC, c.ligne, c); journal_(ctx, 'rh-candidature', c.id + ' → ' + c.statut);
+  } finally { lock.releaseLock(); }
+  return rhBureau_(ctx);
+}
+function rhEmbaucher_(ctx, p) {
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var c = rhLire_(RHC).filter(function (y) { return y.id === String(p.id || ''); })[0];
+    if (!c) throw new UserError('Candidature introuvable.');
+    if (c.employe_id) throw new UserError('Déjà embauché(e) : fiche ' + c.employe_id + '.');
+    var date = rhDate_(p.date_embauche) || msgJour_(0), aff = String(p.affectation || '').trim();
+    if (!aff) throw new UserError('Choisissez la station, le camion ou le bureau.');
+    var emp = rhLire_(RHE), id = rhId_('EMP-', emp), parts = c.nom.split(' ');
+    rhAjouter_(RHE, { id: id, cree_le: maintenant_(), par: ctx.nom, nom: parts.length > 1 ? parts.slice(1).join(' ') : c.nom, prenom: parts.length > 1 ? parts[0] : '', telephone: c.telephone, email: c.email,
+      poste: rhT_(p.poste, 80) || c.poste.replace(/^Candidature spontanée – ?/, ''), affectation: aff, date_embauche: date, statut: 'actif', accueil: '', candidature_id: c.id, modifie_le: maintenant_(), modifie_par: ctx.nom });
+    rhAjouter_(RHD, { id: rhId_('EV-', rhLire_(RHD)), le: maintenant_(), par: ctx.nom, employe_id: id, type: 'embauche', date: date, detail: 'Embauche depuis la candidature ' + c.id + ' (' + c.poste + '), affectation ' + aff });
+    c.statut = 'embauchée'; c.employe_id = id; c.suivi_par = ctx.nom; c.suivi_le = maintenant_(); rhEcrire_(RHC, c.ligne, c);
+    journal_(ctx, 'rh-embauche', c.id + ' → ' + id);
+  } finally { lock.releaseLock(); }
+  return rhBureau_(ctx);
+}
+function rhEmploye_(ctx, p) {
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var l = rhLire_(RHE), e = l.filter(function (y) { return y.id === String(p.id || ''); })[0], nouveau = !e;
+    if (nouveau) e = { id: rhId_('EMP-', l), cree_le: maintenant_(), par: ctx.nom, statut: 'actif' };
+    var avant = JSON.stringify(e);
+    ['nom', 'prenom', 'telephone', 'email', 'poste', 'contact_urgence', 'notes'].forEach(function (k) { if (p[k] !== undefined) e[k] = k === 'telephone' ? telPropre_(p[k]) : rhT_(p[k], k === 'notes' ? 1500 : 120); });
+    if (p.affectation !== undefined) e.affectation = String(p.affectation || '').trim().slice(0, 20);
+    if (p.date_embauche !== undefined) e.date_embauche = rhDate_(p.date_embauche);
+    if (p.statut !== undefined) { if (RH_STATUTS_E.indexOf(String(p.statut)) < 0) throw new UserError('Statut inconnu.'); e.statut = String(p.statut); }
+    if (p.salaire !== undefined) { var s = String(p.salaire).trim(); e.salaire = s === '' ? '' : Number(phNombre_(s)) || ''; }
+    if (p.devise !== undefined) e.devise = ['HTG', 'HTD', 'USD'].indexOf(String(p.devise)) >= 0 ? String(p.devise) : 'HTG';
+    if (p.periodicite !== undefined) e.periodicite = ['par mois', 'par quinzaine', 'par semaine', 'par jour'].indexOf(String(p.periodicite)) >= 0 ? String(p.periodicite) : 'par mois';
+    if (p.accueil !== undefined) e.accueil = (p.accueil || []).filter(function (k) { return RH_ACCUEIL.some(function (a) { return a[0] === k; }); }).join(',');
+    if (!e.nom || e.nom.length < 2) throw new UserError('Écrivez le nom.');
+    e.modifie_le = maintenant_(); e.modifie_par = ctx.nom;
+    if (nouveau) rhAjouter_(RHE, e); else if (JSON.stringify(e) !== avant) rhEcrire_(RHE, e.ligne, e);
+    journal_(ctx, nouveau ? 'rh-employe+' : 'rh-employe', e.id + ' ' + e.nom);
+  } finally { lock.releaseLock(); }
+  return rhBureau_(ctx);
+}
+function rhEvenement_(ctx, p) {
+  var type = String(p.type || '');
+  if (RH_EVENEMENTS.indexOf(type) < 0) throw new UserError('Type inconnu.');
+  var detail = rhT_(p.detail, 1000), date = rhDate_(p.date) || msgJour_(0), debut = rhDate_(p.debut), fin = rhDate_(p.fin);
+  if (detail.length < 3 && type !== 'document') throw new UserError('Écrivez le détail.');
+  if ((type === 'congé' || type === 'maladie') && !debut) throw new UserError('Écrivez la date de début.');
+  if (fin && debut && fin < debut) throw new UserError('La fin est avant le début.');
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var e = rhLire_(RHE).filter(function (y) { return y.id === String(p.employe_id || ''); })[0];
+    if (!e) throw new UserError('Employé introuvable.');
+    var id = rhId_('EV-', rhLire_(RHD)), f = ['', ''];
+    try { f = rhFichierGarder_(p.fichier, 'Employés', e.id + ' ' + e.nom + ' ' + type + ' ' + date, 'Dossier ' + e.id + ' — ' + type + ' — ' + date); }
+    catch (x) { throw new UserError('Fichier refusé : PDF, JPG ou PNG, 4 Mo au plus.'); }
+    if (type === 'document' && !f[0]) throw new UserError('Ajoutez le fichier.');
+    rhAjouter_(RHD, { id: id, le: maintenant_(), par: ctx.nom, employe_id: e.id, type: type, date: date, debut: debut, fin: fin, detail: detail, fichier_id: f[0], fichier_nom: f[1] });
+    var maj = false;
+    if (type === 'affectation' && p.affectation) { e.affectation = String(p.affectation).trim().slice(0, 20); maj = true; }
+    if (type === 'sortie') { e.statut = 'parti'; e.date_depart = date; e.motif_depart = detail.slice(0, 200); maj = true; }
+    if (type === 'salaire' && String(p.salaire || '').trim()) { e.salaire = Number(phNombre_(String(p.salaire))) || e.salaire; maj = true; }
+    if (maj) { e.modifie_le = maintenant_(); e.modifie_par = ctx.nom; rhEcrire_(RHE, e.ligne, e); }
+    journal_(ctx, 'rh-dossier', e.id + ' ' + type + ' ' + date);
+  } finally { lock.releaseLock(); }
+  return rhDossier_(ctx, { employe_id: p.employe_id });
+}
+function rhEvenementAnnuler_(ctx, p) {
+  var d = rhLire_(RHD).filter(function (y) { return y.id === String(p.id || ''); })[0];
+  if (!d) throw new UserError('Introuvable.');
+  var motif = rhT_(p.motif, 150); if (!motif) throw new UserError('Écrivez la raison.');
+  d.annule = 'oui ' + maintenant_() + ' ' + ctx.nom + ' : ' + motif; rhEcrire_(RHD, d.ligne, d);
+  journal_(ctx, 'rh-dossier-annule', d.id);
+  return rhDossier_(ctx, { employe_id: d.employe_id });
+}
+function rhDossier_(ctx, p) {
+  var e = rhLire_(RHE).filter(function (y) { return y.id === String(p.employe_id || ''); })[0];
+  if (!e) throw new UserError('Employé introuvable.');
+  var c = e.candidature_id ? rhLire_(RHC).filter(function (y) { return y.id === e.candidature_id; })[0] : null;
+  return { employe: e, candidature: c ? { id: c.id, poste: c.poste, recu_le: c.recu_le, a_cv: !!c.cv_id, experience: c.experience, notes: c.notes } : null,
+    evenements: rhLire_(RHD).filter(function (d) { return d.employe_id === e.id; }).map(function (d) { d.a_fichier = !!d.fichier_id; delete d.fichier_id; return d; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; }),
+    peut_modifier: ctx.role === 'management', evenements_types: RH_EVENEMENTS, accueil: RH_ACCUEIL };
+}
+function rhFichier_(p) {   // CV d'une candidature (id = CA-…) ou pièce du dossier (id = EV-…)
+  var id = String(p.id || ''), fid = '';
+  if (/^CA-/.test(id)) fid = (rhLire_(RHC).filter(function (c) { return c.id === id; })[0] || {}).cv_id;
+  else if (/^EV-/.test(id)) fid = (rhLire_(RHD).filter(function (d) { return d.id === id; })[0] || {}).fichier_id;
+  if (!fid) throw new UserError('Pas de fichier.');
+  var f = DriveApp.getFileById(fid), b = f.getBlob();
+  return { nom: f.getName(), type: b.getContentType(), donnees: 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes()) };
 }
