@@ -14,12 +14,31 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.44';
+var MOBILE_VERSION = 'm1.45';
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
 var STATION_FORMATION = 'TST', MAX_APPAREILS_FORMATION = 50;   // les codes de la station de test servent à la formation : plusieurs téléphones avec le même code (propriétaire, 26/11/2026)
 /* Pilote des ventes (écran « Vente » du téléphone, propriétaire 28/11/2026) : seulement la station de formation pour l'essai.
  * Brochette s'ajoutera ici, et dans VT_STATIONS_APP de www/vente.js, seulement sur accord séparé du propriétaire. */
 var VENTE_PILOTE = ['TST'];
+/* m1.45 (propriétaire 28/11/2026) : « chaque fois que quelqu'un entre TST-0001, c'est un code propre, comme le premier jour ».
+ * Saisir le code de la station TST note l'heure (propriété TST_DEPUIS). Ensuite, pour TST seulement, tout ce qui est plus ancien est
+ * caché : rapports, photos, réponses aux messages, réservoirs enregistrés, jours passés à rattraper. Rien n'est effacé des feuilles. */
+var TST_DEPUIS_ = null;
+function tstDepuis_() {
+  if (TST_DEPUIS_ === null) TST_DEPUIS_ = Number(PropertiesService.getScriptProperties().getProperty('TST_DEPUIS')) || 0;
+  return TST_DEPUIS_;
+}
+function tstMs_(v) {
+  if (v instanceof Date) return v.getTime();
+  var t = String(v || '').trim().replace('T', ' ').slice(0, 19);
+  if (!/^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}:\d{2}$/.test(t)) return 0;
+  try { return Utilities.parseDate(t, TZ, 'yyyy-MM-dd H:mm:ss').getTime(); } catch (e) { return 0; }
+}
+/** Vrai si cette ligne de la station TST date d'avant la dernière saisie du code (donc cachée). Toujours faux pour les autres stations. */
+function tstAvant_(station, quand) {
+  if (String(station || '').trim().toUpperCase() !== STATION_FORMATION || !tstDepuis_()) return false;
+  return !(tstMs_(quand) >= tstDepuis_());
+}
 var VENTE_ONGLET = 'Ventes (pilote)';
 var VENTE_ENTETES = ['cid', 'station', 'date', 'heure', 'gallons', 'paiement', 'client', 'genre', 'vente_signalee', 'motif', 'appareil', 'recu_le', 'note', 'prix_gal', 'montant', 'prix_telephone', 'recu_no', 'reservoir', 'client_tel'];   // m1.41 : prix du bureau, montant, prix vu sur le téléphone, n° de reçu ; m1.42 : réservoir scanné, téléphone du client
 /* m1.42 (propriétaire 28/11/2026 : « le scan dans la page vente ») : étiquette du réservoir (QR « RRD:T:000123 », numéro T-000123).
@@ -166,6 +185,8 @@ function enregistrerFormation_(ligne, b, code) {
   if (!st) throw new UserError('La station de ce code n\'existe pas ou est inactive.', 'CODE');
   if (b.web) throw new UserError('La version web est réservée à la direction et à la comptabilité. Pour une station, installez l\'application Android.', 'CODE');
   var r = enregistrerPartage_(ligne, b, 'formation', code, MAX_APPAREILS_FORMATION);
+  TST_DEPUIS_ = Date.now(); PropertiesService.getScriptProperties().setProperty('TST_DEPUIS', String(TST_DEPUIS_));   // m1.45 : on repart de zéro
+  journal_({ id: 'APP', nom: 'Appareil ' + code }, 'formation-zero', maintenant_());
   return { jeton: r.jeton, station: { code: st.code, nom: st.nom } };
 }
 function enregistrerPartage_(ligne, b, role, code, max) {
@@ -263,7 +284,7 @@ function initMobile_(app) {
   if (base.vente_pilote) {   // m1.41 (propriétaire 27/11 : c'est une caisse) : le prix du bureau, pour montrer le total au client et rendre la monnaie
     var pv = prixPour(lire_(SHEETS.PRIX), String(st.code), date);
     base.vente_prix = pv && pv.prix > 0 ? { prix: pv.prix, depuis: pv.date } : null;
-    try { base.reservoirs = resListe_().slice(0, 3000).map(function (r) { return { r: r.reservoir, tel: r.tel, nom: r.nom }; }); } catch (e) { base.reservoirs = []; }   // m1.42
+    try { base.reservoirs = resVue_(st.code).slice(0, 3000).map(function (r) { return { r: r.reservoir, tel: r.tel, nom: r.nom }; }); } catch (e) { base.reservoirs = []; }   // m1.42
   }
   // Rapports de cette station annulés par le bureau (8 derniers jours) : le téléphone l'affiche et propose de le refaire.
   var limite = Utilities.formatDate(new Date(new Date(date + 'T12:00:00Z').getTime() - 8 * 24 * 3600 * 1000), 'UTC', 'yyyy-MM-dd');
@@ -276,6 +297,10 @@ function initMobile_(app) {
     var j = duJour(d), per = periodesPossibles(j);
     base.jours.push({ date: d, envoyes: j.map(function (r) { return { ref: r.ref, periode: String(r.periode || '') }; }), periodes: per,
       prerempli: per.length ? prerempliPour(d, j, per[0]) : null });
+  }
+  if (st.code === STATION_FORMATION && tstDepuis_()) {   // m1.45 : premier jour, rien à rattraper ; le téléphone vide ce qu'il garde d'avant
+    base.jours = [];
+    base.tst_depuis = tstDepuis_(); base.tst_depuis_txt = Utilities.formatDate(new Date(tstDepuis_()), TZ, 'yyyy-MM-dd HH:mm:ss');
   }
   return base;
 }
@@ -790,7 +815,7 @@ function photosStation_(app) {
   if (app.role || !app.station) throw new UserError('Réservé au téléphone de la station.', 'FORBIDDEN');
   var code = String(app.station.code), now = new Date(), date = Utilities.formatDate(now, TZ, 'yyyy-MM-dd'), faits = {};
   phLire_(3000).forEach(function (r) {
-    if (r.station !== code || r.date !== date) return;
+    if (r.station !== code || r.date !== date || tstAvant_(code, r.recu_le)) return;
     (faits[r.heure] = faits[r.heure] || []).indexOf(r.type) < 0 && faits[r.heure].push(r.type);
   });
   return { date: date, heure: Number(Utilities.formatDate(now, TZ, 'H')), heures: PH_HEURES, heures_vues: PH_HEURES_VUES, types: phTypesDe_(code), faits: faits, suivie: PH_NON_SUIVIES.indexOf(code) < 0 };
@@ -1148,7 +1173,7 @@ function msgPour_(m, code) {
 function messagesStation_(app) {
   var code = msgCode_(app), du = msgJour_(-2), au = msgJour_(14);
   if (!code) throw new UserError('Réservé au téléphone d\'une station ou d\'un camion.', 'FORBIDDEN');
-  var miennes = {}; repLire_().forEach(function (r) { if (r.station === code) miennes[r.msg_id] = r.texte; });   // la dernière réponse de cette station à chaque message
+  var miennes = {}; repLire_().forEach(function (r) { if (r.station === code && !tstAvant_(code, r.recu_le)) miennes[r.msg_id] = r.texte; });   // la dernière réponse de cette station à chaque message
   var l = msgLire_().filter(function (m) { return m.actif && msgPour_(m, code) && m.date >= du && m.date <= au; })
     .map(function (m) { return { id: m.id, date: m.date, heure: m.heure, type: m.type, texte: m.texte, pousse: m.pousse_a.indexOf(code) >= 0, reponse: miennes[m.id] || '' }; });
   try { majColonne_(APPAREILS, app.ligne._ligne, 'msg_vu_le', maintenant_()); } catch (e) { }   // ce téléphone a maintenant ces messages : inutile de les lui pousser
@@ -2260,17 +2285,27 @@ function resCode_(v) {   // « RRD:T:000123 », « T-000123 », « 123 » → «
 function resTel_(v) { var d = String(v || '').replace(/\D/g, ''); if (d.length === 8) d = '509' + d; return d.length >= 10 && d.length <= 15 ? d : ''; }
 function resListe_() {
   var sh = camFeuille_(RES_ONGLET, RES_ENTETES);
-  return camLignes_(sh, RES_ENTETES.length).map(function (r, i) { return { ligne: i + 2, reservoir: String(r[0] || '').trim(), tel: String(r[1] || '').replace(/\D/g, ''), nom: String(r[2] || '').trim(), ventes: Number(r[6]) || 0 }; })
+  return camLignes_(sh, RES_ENTETES.length).map(function (r, i) { return { ligne: i + 2, reservoir: String(r[0] || '').trim(), tel: String(r[1] || '').replace(/\D/g, ''), nom: String(r[2] || '').trim(),
+    station: String(r[3] || '').trim().toUpperCase(), premier_le: r[4], ventes: Number(r[6]) || 0 }; })
     .filter(function (r) { return r.reservoir; });
+}
+/** m1.45 : les réservoirs vus par une station. La station de test TST ne voit que ses propres essais depuis la dernière saisie du code ;
+ * les vraies stations ne voient jamais les essais de TST. */
+function resVue_(code) {
+  code = String(code || '').toUpperCase();
+  return resListe_().filter(function (r) {
+    if (code === STATION_FORMATION) return r.station === STATION_FORMATION && !tstAvant_(STATION_FORMATION, r.premier_le);
+    return r.station !== STATION_FORMATION;
+  });
 }
 /* Appelé sous verrou par venteMobile_. Rend une note pour la vente ('' si rien à signaler). */
 function resNoter_(res, tel, nom, st, date, app) {
   var sh = camFeuille_(RES_ONGLET, RES_ENTETES); camEntetes_(sh, RES_ENTETES);
   var sur = function (t) { return /^[=+\-@]/.test(t) ? ' ' + t : t; };
-  var x = resListe_().filter(function (r) { return r.reservoir === res; })[0];
+  var x = resVue_(st.code).filter(function (r) { return r.reservoir === res; })[0];
   if (!x) {
     if (!tel) return 'réservoir ' + res + ' scanné sans téléphone du client : pas enregistré';
-    sh.appendRow([res, "'" + tel, sur(nom), st.code, date, date, 1, 'scan à la vente, appareil ' + app.id, '']);
+    sh.appendRow([res, "'" + tel, sur(nom), st.code, maintenant_(), date, 1, 'scan à la vente, appareil ' + app.id + (st.code === STATION_FORMATION ? ' (formation)' : ''), '']);
     return '';
   }
   sh.getRange(x.ligne, 6, 1, 2).setValues([[date, x.ventes + 1]]);
