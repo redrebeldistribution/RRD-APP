@@ -3015,3 +3015,10 @@ function rhFichier_(p) {   // CV d'une candidature (id = CA-…) ou pièce du do
   var f = DriveApp.getFileById(fid), b = f.getBlob();
   return { nom: f.getName(), type: b.getContentType(), donnees: 'data:' + b.getContentType() + ';base64,' + Utilities.base64Encode(b.getBytes()) };
 }
+/** 28/11/2026 (propriétaire) : plus de résumé détaillé par courriel chaque soir — la direction le voit dans l'application (onglets Alertes et Résumé du jour).
+ * À lancer une fois depuis l'éditeur. Pour le remettre : installerResumeQuotidien(). */
+function arreterResumeQuotidien() {
+  var n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'envoyerResumeAuto') { ScriptApp.deleteTrigger(t); n++; } });
+  return n + ' déclencheur(s) « envoyerResumeAuto » retiré(s).';
+}
