@@ -77,7 +77,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="vente.js?v=5"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.41.0';
+var VERSION_APP = '1.41.1';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -2164,7 +2164,7 @@ function ongletCamion(data, msg) {
     var h = entete() + (msg ? '<div class="okb">' + esc(msg) + '</div>' : '') + '<div class="row"><div><label>Du</label><input type="date" id="cDu" value="' + d.du + '" max="' + d.aujourdhui + '"></div><div><label>au</label><input type="date" id="cAu" value="' + d.au + '" max="' + d.aujourdhui + '"></div></div>' +
       '<label>Camion</label><select id="cCam"><option value="">Tous les camions (sans le camion de test)</option>' + d.camions.map(function (c) { return '<option value="' + esc(c.code) + '"' + (c.code === d.camion ? ' selected' : '') + '>' + esc(c.nom) + '</option>'; }).join('') + '</select>' +
       '<div style="margin-top:8px"><button class="sec" onclick="T.cdu=$(\'cDu\').value;T.cau=$(\'cAu\').value;T.ccam=$(\'cCam\').value;tableau(\'camion\')">Afficher</button></div>';
-    h += '<div class="card">Chargé : <b>' + fmt(t.charge) + ' gal</b> · livré : <b>' + fmt(t.livre) + ' gal</b><div>Livraisons : <b>' + fmt(t.montant) + ' ' + esc(dv) + '</b> — payé ' + fmt(t.paye) + ' — <b style="color:var(--bad)">crédit ' + fmt(t.credit) + '</b></div>' +
+    h += '<div class="card">Chargé : <b>' + fmt(t.charge) + ' gal</b> · livré : <b>' + fmt(t.livre) + ' gal</b>' + (t.tr_envoye || t.tr_recu ? ' · transferts entre camions : <b>' + fmt(t.tr_envoye) + ' gal</b> donnés, <b>' + fmt(t.tr_recu) + ' gal</b> reçus' : '') + '<div>Livraisons : <b>' + fmt(t.montant) + ' ' + esc(dv) + '</b> — payé ' + fmt(t.paye) + ' — <b style="color:var(--bad)">crédit ' + fmt(t.credit) + '</b></div>' +
       '<div>Paiements reçus (anciens crédits) : <b>' + fmt(t.encaisse) + ' ' + esc(dv) + '</b></div>' + Object.keys(t.achats).map(function (k) { return '<div>' + (k.indexOf('Paiements') === 0 ? esc(k) : 'Achats en ' + esc(k)) + ' : <b>' + fmt(t.achats[k]) + '</b></div>'; }).join('') +
       (t.sans_prix ? '<div class="wait">' + t.sans_prix + ' livraison(s) sans prix : le montant est resté vide. Fixez le prix du client plus bas ; les prochaines livraisons seront calculées.</div>' : '') +
       '<div class="mut">Gallons tapés par le chauffeur, prix du bureau. Vérifiez avec la photo du bon.</div></div>';
@@ -2199,7 +2199,7 @@ function ongletCamion(data, msg) {
     }).join('<div style="height:6px"></div>') + '<div class="mut">D\'après les rapports du jour des dates affichées. Les noms sont ceux écrits par le chauffeur.</div></div>';
     if ((d.rapports || []).length) h += '<h2>Rapports du jour</h2>' + d.rapports.map(function (r, i) {
       var k = r.totaux;
-      return '<div class="card"><div class="row"><div><b>' + dfr(r.date).slice(0, 5) + ' · ' + esc(r.camion_nom) + '</b><div class="mut">chargé ' + fmt(k.charge) + ' gal · livré ' + fmt(k.livre) + ' gal (' + k.nb + ') · reçu ' + fmt(Math.round((k.recu + k.paiements) * 100) / 100) + ' · crédit ' + fmt(k.credit) + ' · achats ' + fmt(k.achats) + '</div>' +
+      return '<div class="card"><div class="row"><div><b>' + dfr(r.date).slice(0, 5) + ' · ' + esc(r.camion_nom) + '</b><div class="mut">chargé ' + fmt(k.charge) + ' gal · livré ' + fmt(k.livre) + ' gal (' + k.nb + ') · reçu ' + fmt(Math.round((k.recu + k.paiements) * 100) / 100) + ' · crédit ' + fmt(k.credit) + ' · achats ' + fmt(k.achats) + (k.tr_envoye || k.tr_recu ? ' · transferts : donnés ' + fmt(k.tr_envoye) + ' gal, reçus ' + fmt(k.tr_recu) + ' gal' : '') + '</div>' +
         (r.fait ? '<div>✅ ' + esc(r.employes) + ' — argent <b>' + fmt(r.remis) + ' ' + esc(dv) + '</b> (attendu ' + fmt(k.attendu) + ')' + (r.difference ? ' — <b style="color:var(--bad)">différence ' + fmt(r.difference) + '</b>' : '') + '</div>' +
           (r.ou ? (r.ou.depose ? '<div>🏦 Déposé : <b>' + fmt(r.ou.depose) + '</b> pour ' + esc(r.ou.depose_pour) + ', par <b>' + esc(r.ou.depose_par) + '</b></div>' : '') +
             (r.ou.bureau ? '<div>🏢 Au bureau : <b>' + fmt(r.ou.bureau) + '</b>, reçu par <b>' + esc(r.ou.bureau_qui) + '</b></div>' : '') +

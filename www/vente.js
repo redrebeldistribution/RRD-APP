@@ -57,13 +57,13 @@ function vtScanner() {
           var b = ev && ev.barcodes && ev.barcodes[0]; if (!b || !VT.scan) return;
           var lu = String(b.rawValue || b.displayValue || ''), c = vtResCode(lu);
           vtScanFin();
-          if (!c) return alerte('Ce code n\'est pas une étiquette de réservoir Red Rebel.');
+          if (!c) return alerte('Ce code n\'est pas une étiquette de bonbonne GPL Red Rebel.');
           vtResChoisi(c);
         });
       });
     }).then(function () {
       VT.scan = true; document.body.classList.add('scan'); document.documentElement.classList.add('scan');
-      var bar = document.createElement('div'); bar.id = 'scanBar'; bar.innerHTML = 'Montrez l\'étiquette du réservoir à la caméra<br><button class="sec" style="margin-top:10px" onclick="vtScanFin()">Arrêter</button> <button class="sec" style="margin-top:10px" onclick="vtScanFin();vtResTaper()">Taper le numéro</button>';
+      var bar = document.createElement('div'); bar.id = 'scanBar'; bar.innerHTML = 'Montrez l\'étiquette de la bonbonne GPL à la caméra<br><button class="sec" style="margin-top:10px" onclick="vtScanFin()">Arrêter</button> <button class="sec" style="margin-top:10px" onclick="vtScanFin();vtResTaper()">Taper le numéro</button>';
       $('app').appendChild(bar);
       VT.scanTimer = setTimeout(function () { if (VT.scan) { vtScanFin(); toast('Aucun code lu.'); } }, 45000);
       return P.BarcodeScanner.startScan({});
@@ -75,9 +75,9 @@ function vtScanFin() {
   try { NAT.BarcodeScanner && NAT.BarcodeScanner.stopScan().catch(function () { }); } catch (e) { }
 }
 function vtResTaper() {
-  var v = window.prompt('Numéro écrit sur l\'étiquette du réservoir (ex. T-000123)');
+  var v = window.prompt('Numéro écrit sur l\'étiquette de la bonbonne GPL (ex. T-000123)');
   if (v === null) return;
-  var c = vtResCode(v); if (!c) return alerte('Numéro de réservoir illisible.');
+  var c = vtResCode(v); if (!c) return alerte('Numéro de bonbonne GPL illisible.');
   vtResChoisi(c);
 }
 function vtResChoisi(c) {
@@ -88,11 +88,11 @@ function vtResChoisi(c) {
 }
 function vtResRetirer() { VT.res = ''; VT.resTel = ''; VT.resNom = ''; ecranVente(); }
 function vtResHtml(l) {
-  if (!VT.res) return '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">' + (vtScanPossible() ? '<button class="sec" onclick="vtScanner()">🔳 Scanner le réservoir</button>' : '') +
-    '<button class="sec" onclick="vtResTaper()">⌨️ N° du réservoir</button></div><p class="mut">Facultatif : la vente peut se faire sans réservoir.</p>';
+  if (!VT.res) return '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">' + (vtScanPossible() ? '<button class="sec" onclick="vtScanner()">🔳 Scanner la bonbonne GPL</button>' : '') +
+    '<button class="sec" onclick="vtResTaper()">⌨️ N° de la bonbonne GPL</button></div><p class="mut">Facultatif : la vente peut se faire sans bonbonne GPL.</p>';
   var k = vtResConnus(l)[VT.res];
-  var h = '<div class="card" style="margin-top:12px"><div class="row"><div><b>🔳 Réservoir ' + esc(VT.res) + '</b><div class="mut">' +
-    (k ? 'Client : ' + esc(k.nom || '(sans nom)') + ' · ' + esc(k.tel) : 'Nouveau réservoir : à enregistrer avec le client') + '</div></div>' +
+  var h = '<div class="card" style="margin-top:12px"><div class="row"><div><b>🔳 Bonbonne GPL ' + esc(VT.res) + '</b><div class="mut">' +
+    (k ? 'Client : ' + esc(k.nom || '(sans nom)') + ' · ' + esc(k.tel) : 'Nouvelle bonbonne GPL : à enregistrer avec le client') + '</div></div>' +
     '<div><button class="sec" style="padding:6px 10px" onclick="vtResRetirer()">Retirer</button></div></div>';
   if (!k) h += '<label for="vtResTel">Téléphone du client *</label><input id="vtResTel" type="tel" inputmode="tel" placeholder="ex. 3712 3456" autocomplete="off" value="' + esc(VT.resTel || '') + '" oninput="VT.resTel=this.value">' +
     '<label for="vtResNom">Nom du client</label><input id="vtResNom" autocomplete="off" value="' + esc(VT.resNom || '') + '" oninput="VT.resNom=this.value">';
@@ -240,7 +240,7 @@ function vtEnregistrer() {
     else {
       resTel = vtTel((($('vtResTel') || {}).value) || VT.resTel);
       resNom = String((($('vtResNom') || {}).value) || VT.resNom || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-      if (!resTel) return alerte('Nouveau réservoir : écrivez le téléphone du client (8 chiffres), ou retirez le réservoir.');
+      if (!resTel) return alerte('Nouvelle bonbonne GPL : écrivez le téléphone du client (8 chiffres), ou retirez la bonbonne GPL.');
     }
     if (!resNom && client) resNom = client;
   }
@@ -274,7 +274,7 @@ function vtRecuLignes(r) {
   var n = function (v) { return Number(v).toLocaleString('fr-FR', { maximumFractionDigits: 2 }).replace(/\s/g, ' '); };
   var l = ['RED REBEL DISTRIBUTION', 'Propane - ' + (st.nom || r.station || ''), 'Reçu n° ' + (r.recu_no || r.cid), d + ' ' + (r.heure || ''), '--------------------------------',
     'Propane : ' + n(r.gallons) + ' gal' + (Number(r.forfait) > 0 ? ' (forfait)' : Number(r.prix_vu) > 0 ? ' x ' + n(r.prix_vu) : '')];
-  if (r.reservoir) l.push('Réservoir : ' + r.reservoir);
+  if (r.reservoir) l.push('Bonbonne GPL : ' + r.reservoir);
   if (m !== null) l.push('TOTAL : ' + n(m) + ' ' + VT_DEV);
   if (r.paiement === 'credit') l.push('Paiement : à crédit - ' + (r.client || ''));
   else { l.push('Paiement : cash'); if (Number(r.recu_client) > 0) { l.push('Reçu : ' + n(r.recu_client)); l.push('Monnaie rendue : ' + n(r.monnaie || 0)); } }
