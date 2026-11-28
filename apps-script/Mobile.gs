@@ -14,12 +14,15 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.45';
+var MOBILE_VERSION = 'm1.46';
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
 var STATION_FORMATION = 'TST', MAX_APPAREILS_FORMATION = 50;   // les codes de la station de test servent à la formation : plusieurs téléphones avec le même code (propriétaire, 26/11/2026)
 /* Pilote des ventes (écran « Vente » du téléphone, propriétaire 28/11/2026) : seulement la station de formation pour l'essai.
  * Brochette s'ajoutera ici, et dans VT_STATIONS_APP de www/vente.js, seulement sur accord séparé du propriétaire. */
 var VENTE_PILOTE = ['TST'];
+/* m1.46 (propriétaire 28/11/2026) : forfait vendu en ce moment, 1,3 gallon pour 100 HTD, montré comme un bouton dans la caisse.
+ * Le montant est celui du forfait (jamais gallons × prix). Pour changer ou retirer un forfait, modifier cette liste. */
+var VENTE_FORFAITS = [{ gallons: 1.3, montant: 100 }];
 /* m1.45 (propriétaire 28/11/2026) : « chaque fois que quelqu'un entre TST-0001, c'est un code propre, comme le premier jour ».
  * Saisir le code de la station TST note l'heure (propriété TST_DEPUIS). Ensuite, pour TST seulement, tout ce qui est plus ancien est
  * caché : rapports, photos, réponses aux messages, réservoirs enregistrés, jours passés à rattraper. Rien n'est effacé des feuilles. */
@@ -284,6 +287,7 @@ function initMobile_(app) {
   if (base.vente_pilote) {   // m1.41 (propriétaire 27/11 : c'est une caisse) : le prix du bureau, pour montrer le total au client et rendre la monnaie
     var pv = prixPour(lire_(SHEETS.PRIX), String(st.code), date);
     base.vente_prix = pv && pv.prix > 0 ? { prix: pv.prix, depuis: pv.date } : null;
+    base.vente_forfaits = VENTE_FORFAITS;   // m1.46
     try { base.reservoirs = resVue_(st.code).slice(0, 3000).map(function (r) { return { r: r.reservoir, tel: r.tel, nom: r.nom }; }); } catch (e) { base.reservoirs = []; }   // m1.42
   }
   // Rapports de cette station annulés par le bureau (8 derniers jours) : le téléphone l'affiche et propose de le refaire.
@@ -2343,6 +2347,11 @@ function venteMobile_(app, p) {
     l.prix_tel = Number(p.prix_vu) > 0 ? Number(p.prix_vu) : '';
     if (l.prix === '') note = (note ? note + ' ; ' : '') + 'prix du bureau manquant : montant à calculer par le bureau';
     else if (l.prix_tel !== '' && l.prix_tel !== l.prix) note = (note ? note + ' ; ' : '') + 'prix montré sur le téléphone ' + l.prix_tel + ', prix du bureau ' + l.prix + ' gardé';
+    if (Number(p.forfait) > 0) {   // m1.46 : forfait (ex. 1,3 gal pour 100 HTD) : le montant du forfait, pas gallons × prix
+      var fo = VENTE_FORFAITS.filter(function (f) { return f.gallons === l.gallons && f.montant === Number(p.forfait); })[0];
+      if (fo) { l.prix = ''; l.montant = fo.montant; note = (note ? note + ' ; ' : '') + 'forfait ' + fo.gallons + ' gal = ' + fo.montant + ' HTD'; }
+      else note = (note ? note + ' ; ' : '') + 'forfait inconnu (' + l.gallons + ' gal pour ' + Number(p.forfait) + ') : prix du bureau gardé';
+    }
     if (String(p.reservoir || '').trim()) {   // m1.42 : réservoir scanné (facultatif)
       l.res = resCode_(p.reservoir);
       if (!l.res) note = (note ? note + ' ; ' : '') + 'code de réservoir illisible : ' + String(p.reservoir).slice(0, 30);
