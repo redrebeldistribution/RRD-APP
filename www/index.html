@@ -77,7 +77,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="vente.js?v=4"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.38.2';
+var VERSION_APP = '1.39.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -273,6 +273,24 @@ function fondAligner() {
     FOND.cours = null; if (FOND.encore) { FOND.encore = false; return fondAligner(); }
   });
   return FOND.cours;
+}
+
+/* Station de test TST (build 83, propriétaire 28/11/2026) : chaque saisie du code TST-0001 repart de zéro, comme le premier jour.
+ * Le bureau donne l'heure de la dernière saisie (tst_depuis) ; le téléphone efface alors ce qu'il garde d'avant : rapports (et leurs copies
+ * de secours), photos, bordereaux, ventes, réponses aux messages. Les autres stations ne sont jamais concernées. */
+function tstNettoyer(d) {
+  if (!d || !d.tst_depuis || Number(CFG.get('tstDepuis', 0)) === Number(d.tst_depuis)) return Promise.resolve(false);
+  var ms = Number(d.tst_depuis), txt = String(d.tst_depuis_txt || ''), refs = [];
+  var vieux = function (r) { var t = Number(r.pris_ms) || 0; if (!t && r.cree_le) return !txt || String(r.cree_le) < txt; return t < ms; };
+  var vider = function (fx, cle, garder) {
+    return fx('readwrite', function (st) { var q = st.getAll(); q.onsuccess = function () { (q.result || []).forEach(function (r) { if (vieux(r)) { st.delete(r[cle]); if (garder) garder.push(r[cle]); } }); }; return null; }).catch(function () { });
+  };
+  return Promise.all([vider(tx, 'ref', refs), vider(ptx, 'cid'), typeof vtTx === 'function' ? vider(vtTx, 'cid') : null]).then(function () {
+    if (NAT.Filesystem) return Promise.all(refs.map(function (ref) { return NAT.Filesystem.deleteFile({ path: FS_DOSSIER + '/' + ref + '.json', directory: 'DATA' }).catch(function () { }); }));
+  }).then(function () {
+    CFG.set('reponses', {}); CFG.set('msgVus', []); CFG.del('phEnCours'); CFG.set('tstDepuis', ms);
+    return true;
+  });
 }
 
 /* ======================= État ======================= */
@@ -727,7 +745,7 @@ function synchroniser(manuel) {
     if (e.code === 'NON_ENREGISTRE' || e.code === 'DESACTIVE') { arret = true; CFG.set('jeton', ''); ecranEnregistrer(e.erreur); }
   }).then(function () {
     if (arret) return;
-    return fondAligner().then(function () { return marquerAnnules(S.init); }).then(tous).then(function (liste) {
+    return tstNettoyer(S.init).then(fondAligner).then(function () { return marquerAnnules(S.init); }).then(tous).then(function (liste) {
       var attente = liste.filter(function (r) { return r.statut === 'attente'; }).sort(function (a, b) { return a.cree_le < b.cree_le ? -1 : 1; });
       return attente.reduce(function (p, r) {
         return p.then(function () {
