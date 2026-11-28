@@ -193,7 +193,7 @@ function ecranVente(msg) {
       return '<button class="' + (VT.gal === g && !estFo ? 'fait' : 'sec') + '" style="font-size:24px;font-weight:600" onclick="vtTaille(' + g + ')">' + g + '</button>';
     }).join('') + fos.map(function (f, i) {
       var on = estFo && VT.forfait.gallons === Number(f.gallons) && VT.forfait.montant === Number(f.montant);
-      return '<button class="' + (on ? 'fait' : 'sec') + '" style="font-size:17px;font-weight:600;line-height:1.15" onclick="vtForfait(' + i + ')">' + fmt(Number(f.gallons)) + ' gal<br><span style="font-size:14px">' + fmt(Number(f.montant)) + ' ' + esc(VT_DEV) + '</span></button>';
+      return '<button class="' + (on ? 'fait' : 'sec') + '" style="font-size:24px;font-weight:600" onclick="vtForfait(' + i + ')">' + fmt(Number(f.gallons)) + '</button>';   // propriétaire 28/11 : seulement « 1,3 », sans le prix
     }).join('') + '<button class="' + (VT.gal && !estFo && tl.indexOf(VT.gal) < 0 ? 'fait' : 'sec') + '" onclick="vtAutre()">' + (VT.gal && !estFo && tl.indexOf(VT.gal) < 0 ? fmt(VT.gal) : 'Autre') + '</button></div>';
     h += '<div id="vtAutreBox" class="hidden"><input id="vtAutreIn" type="number" inputmode="decimal" step="0.1" min="0" placeholder="ex. 7,5" oninput="vtAutreLu()"></div>';
     h += vtResHtml(l);

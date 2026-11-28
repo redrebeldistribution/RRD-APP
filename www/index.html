@@ -77,7 +77,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="vente.js?v=5"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.40.0';
+var VERSION_APP = '1.41.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -141,7 +141,7 @@ var CFG = {
 };
 /* Copie de sécurité dans le stockage natif du téléphone : la mise à jour de l'APK peut vider le stockage web. */
 var NAT = (window.Capacitor && Capacitor.Plugins) || {};
-/* Version web (iPhone, ordinateur) : seulement pour la direction et la comptabilité, qui sont toujours en ligne. */
+/* Version web (iPhone, ordinateur) : direction, comptabilité, et une station qui doit utiliser un iPhone pour un temps (propriétaire, 28/11/2026). */
 var WEB = !(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 var CLES_SURES = ['jeton', 'role', 'nom', 'station', 'api', 'appareil', 'init', 'init_le', 'champs', 'noms'];
 function copieNative() {
@@ -230,7 +230,7 @@ function phCorps(r) {
 function cmCorps(r) {
   return ['camion', { payload: { genre: r.op, cid: r.cid, pris_ms: r.pris_ms, photo: r.photo, client_id: r.client_id, client: r.client, gallons: r.gallons, mode: r.mode, paye: r.paye, montant: r.montant, devise: r.devise,
     bon_no: r.bon_no, fournisseur: r.fournisseur, detail: r.detail, note: r.note, lat: r.lat, lon: r.lon, precision: r.precision, date: r.date_rapport, employes: r.employes, remis: r.remis,
-    depose: r.depose, depose_pour: r.depose_pour, depose_par: r.depose_par, bureau: r.bureau, bureau_qui: r.bureau_qui, main: r.main, main_qui: r.main_qui } }];
+    depose: r.depose, depose_pour: r.depose_pour, depose_par: r.depose_par, bureau: r.bureau, bureau_qui: r.bureau_qui, main: r.main, main_qui: r.main_qui, vers: r.vers, transfert: r.transfert } }];
 }
 /* Envoi d'un élément de la file : si le bureau a déjà répondu pendant que l'application était fermée, on reprend cette réponse. */
 function apiFile(corps, cid) {
@@ -357,7 +357,7 @@ function view(html, barHtml, ecran) {
 
 /* ======================= Enregistrement du téléphone ======================= */
 function ecranEnregistrer(msg) {
-  var h = '<div class="center"><img src="logo.jpg" alt="Red Rebel Distribution" style="width:190px;max-width:60%;border-radius:14px;margin:6px 0 4px"></div>' + (WEB ? '<h1>Tableau de bord RRD</h1><div class="sub">Version web, pour la direction et la comptabilité. Entrez votre code (DIR-… ou CPT-…). Les stations utilisent l\'application Android.</div>'
+  var h = '<div class="center"><img src="logo.jpg" alt="Red Rebel Distribution" style="width:190px;max-width:60%;border-radius:14px;margin:6px 0 4px"></div>' + (WEB ? '<h1>RRD — version web</h1><div class="sub">Pour iPhone et ordinateur. Entrez votre code. Une station qui utilise un iPhone pour un temps peut s\'en servir aussi ; l\'application Android reste la meilleure (envoi en arrière-plan, notifications).</div>'
     : '<h1>Enregistrer ce téléphone</h1><div class="sub">À faire une seule fois. La direction vous donne le code de la station.</div>') +
     (msg ? '<div class="err">' + esc(msg) + '</div>' : '') +
     '<label for="code">Code d\'activation</label><input id="code" autocapitalize="characters" autocomplete="off" placeholder="ex. ESA-4821">' +
@@ -428,6 +428,8 @@ function accueil() {
       h += '<button class="bigbtn" onclick="nouveau()">📋 Faire le rapport de fermeture</button>';
       if (j.envoyes.length) h += '<p class="mut center">Le rapport de l\'équipe du matin est déjà fait. Ce rapport sera celui de l\'équipe du soir.</p>';
     } else h += '<div class="okb">✅ Les rapports d\'aujourd\'hui sont faits.</div>';
+    var bda = ((S.init && S.init.bordereaux_attendus) || []);   // m1.47 : dépôts écrits dans un rapport, sans photo de bordereau (pas de montant ici)
+    if (bda.length) h += '<div class="wait">🧾 Bordereau de dépôt à envoyer : ' + bda.map(function (x) { return 'rapport du ' + dfr(x.date).slice(0, 5) + (x.periode ? ' (' + esc(libPer(x.periode)) + ')' : ''); }).join(', ') + '.<br><button style="margin-top:8px" onclick="ecranPhotos();phActualiser();setTimeout(function(){phPrendre(\'BORDEREAU\')},300)">🧾 Envoyer le bordereau</button></div>';
     h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranPhotos();phActualiser()">📷 Photos de l\'heure</button>';
     if (chPossible()) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranChat()">💬 Chat<span class="chBadge">' + chBadgeTxt() + '</span></button>';
     h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranManquants()">📅 Rapport manquant (jours passés)</button>';
@@ -1023,7 +1025,7 @@ function pushRepli() { if (!PUSH.refus) pushDemarrer(); }   // au retour dans l'
  * Téléphone d'un camion (code CM…) : livraisons (le chauffeur tape les gallons, le prix vient du bureau), paiements reçus,
  * chargements de propane et autres achats. Tout est gardé sur le téléphone puis envoyé dès qu'il y a du signal. */
 var CM = { d: null, f: null, gps: null, envoi: false, sug: null };
-var CM_NOMS = { livraison: '🚚 Livraison', paiement: '💵 Paiement reçu', chargement: '⛽ Chargement de propane', achat: '🧾 Achat', photo: '📷 Photo', rapport: '📋 Rapport du jour' };
+var CM_NOMS = { livraison: '🚚 Livraison', paiement: '💵 Paiement reçu', chargement: '⛽ Chargement de propane', achat: '🧾 Achat', photo: '📷 Photo', rapport: '📋 Rapport du jour', transfert: '🔁 Transfert vers un camion', reception: '📥 Propane reçu d\'un camion' };
 function cmCode() { return 'CAM:' + ((CFG.get('camion', {}) || {}).code || ''); }
 function cmDev() { return (CM.d && CM.d.devise) || DEV_SERVEUR; }   // valeur envoyée au serveur ; à l'écran : devA(cmDev())
 function cmMiens() { var c = cmCode(); return phTous().then(function (l) { return l.filter(function (r) { return r.genre === 'cam' && r.station === c; }); }); }
@@ -1051,6 +1053,8 @@ function cmLigne(o) {   // une opération en une ligne (historique d'un client, 
     else t += ' · ' + fmt(Number(o.montant)) + ' ' + dv + ' · ' + (Number(o.credit) > 0 ? (Number(o.paye) > 0 ? 'payé ' + fmt(Number(o.paye)) + ', ' : '') + '<b style="color:var(--bad)">crédit ' + fmt(Number(o.credit)) + '</b>' : '<span style="color:var(--ok)">payé</span>');
   } else if (o.genre === 'paiement') t = 'paiement reçu <b>' + fmt(Number(o.montant)) + ' ' + esc(dv) + '</b>';
   else if (o.genre === 'chargement') t = fmt(Number(o.gallons)) + ' gal chargés';
+  else if (o.genre === 'transfert') t = fmt(Number(o.gallons)) + ' gal donnés à ' + esc(o.client || '');
+  else if (o.genre === 'reception') t = fmt(Number(o.gallons)) + ' gal reçus de ' + esc(o.client || '');
   else if (o.genre === 'photo') t = esc(o.detail || '');
   else if (o.genre === 'rapport') t = 'argent de la journée ' + fmt(Number(o.remis)) + ' ' + esc(dv);
   else t = fmt(Number(o.montant)) + ' ' + esc(dv);
@@ -1076,7 +1080,11 @@ function camAccueil(msg, err) {
     });
     if (!d.clients) h += '<div class="note">Liste des clients pas encore reçue. Il faut internet une première fois.</div>';
     h += msgHtml() + voHtml();
-    h += '<button class="bigbtn" onclick="cmForm(\'livraison\')">🚚 Nouvelle livraison</button><button class="bigbtn sec" onclick="cmForm(\'paiement\')">💵 Paiement reçu d\'un client</button><button class="bigbtn sec" onclick="cmForm(\'achat\')">⛽ Chargement ou achat</button><button class="bigbtn sec" onclick="cmForm(\'photo\')">📷 Photo (compteur du client, station, autre)</button>' +
+    var recLoc = {}; l.forEach(function (r) { if (r.op === 'reception' && r.statut !== 'rejete') recLoc[r.transfert] = 1; });
+    (d.a_recevoir || []).filter(function (x) { return !recLoc[x.id]; }).forEach(function (x) {
+      h += '<div class="wait">📥 ' + esc(x.de) + ' vous a transféré <b>' + fmt(Number(x.gallons)) + ' gal</b> le ' + dfr(x.date).slice(0, 5) + ' à ' + esc(x.heure) + '.<br><button style="margin-top:8px" onclick="cmForm(\'reception\',\'' + esc(x.id) + '\')">Confirmer ce que j\'ai reçu</button></div>';
+    });
+    h += '<button class="bigbtn" onclick="cmForm(\'livraison\')">🚚 Nouvelle livraison</button><button class="bigbtn sec" onclick="cmForm(\'paiement\')">💵 Paiement reçu d\'un client</button><button class="bigbtn sec" onclick="cmForm(\'achat\')">⛽ Chargement ou achat</button><button class="bigbtn sec" onclick="cmForm(\'transfert\')">🔁 Transfert vers un autre camion</button><button class="bigbtn sec" onclick="cmForm(\'photo\')">📷 Photo (compteur du client, station, autre)</button>' +
       (chPossible() ? '<button class="bigbtn sec" onclick="ecranChat()">💬 Chat<span class="chBadge">' + chBadgeTxt() + '</span></button>' : '');
     var rap = function (date) {   // '' = pas fait, sinon 'att' ou 'ok'
       var loc = l.filter(function (r) { return r.op === 'rapport' && r.date_rapport === date && r.statut !== 'rejete'; })[0];
@@ -1094,9 +1102,9 @@ function camAccueil(msg, err) {
     l.forEach(function (r) { if (r.date === auj && r.statut !== 'rejete' && r.op !== 'rapport') { vus[r.cid] = 1; jour.push(cmLocal(r)); } });
     if (d.date === auj) (d.jour || []).forEach(function (o) { if (!vus[o.cid]) { o.statut = 'envoye'; jour.push(o); } });
     jour.sort(function (a, b) { return String(a.heure) < String(b.heure) ? 1 : -1; });
-    var tot = { charge: 0, livre: 0, paye: 0 };
-    jour.forEach(function (o) { if (o.genre === 'chargement') tot.charge += Number(o.gallons) || 0; if (o.genre === 'livraison') { tot.livre += Number(o.gallons) || 0; tot.paye += Number(o.paye) || 0; } if (o.genre === 'paiement' && o.devise === cmDev()) tot.paye += Number(o.montant) || 0; });
-    h += '<h2>Aujourd\'hui</h2><div class="note">Chargé : <b>' + fmt(tot.charge) + ' gal</b> · livré : <b>' + fmt(tot.livre) + ' gal</b> · argent reçu : <b>' + fmt(tot.paye) + ' ' + esc(devA(cmDev())) + '</b></div>';
+    var tot = { charge: 0, livre: 0, paye: 0, tr: 0, rc: 0 };
+    jour.forEach(function (o) { if (o.genre === 'transfert') tot.tr += Number(o.gallons) || 0; if (o.genre === 'reception') tot.rc += Number(o.gallons) || 0; if (o.genre === 'chargement') tot.charge += Number(o.gallons) || 0; if (o.genre === 'livraison') { tot.livre += Number(o.gallons) || 0; tot.paye += Number(o.paye) || 0; } if (o.genre === 'paiement' && o.devise === cmDev()) tot.paye += Number(o.montant) || 0; });
+    h += '<h2>Aujourd\'hui</h2><div class="note">Chargé : <b>' + fmt(tot.charge) + ' gal</b> · livré : <b>' + fmt(tot.livre) + ' gal</b> · argent reçu : <b>' + fmt(tot.paye) + ' ' + esc(devA(cmDev())) + '</b>' + (tot.tr || tot.rc ? '<div>Transferts : donnés <b>' + fmt(tot.tr) + ' gal</b> · reçus <b>' + fmt(tot.rc) + ' gal</b></div>' : '') + '</div>';
     if (!jour.length) h += '<p class="mut">Aucune opération aujourd\'hui.</p>';
     jour.forEach(function (o) {
       h += '<div class="card"><div class="row"><div><b>' + esc(o.client || o.fournisseur || o.detail || '') + '</b><div class="mut">' + esc(o.heure || '') + ' · ' + (CM_NOMS[o.genre] || esc(o.genre)) + (o.bon_no ? ' · bon n° ' + esc(o.bon_no) : '') + '</div><div>' + cmLigne(o) + '</div></div>' +
@@ -1146,10 +1154,19 @@ function cmOptClients() {
   return '<option value="">— choisir —</option>' + ((CM.d && CM.d.clients) || []).map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.nom) + '</option>'; }).join('') + '<option value="__autre">➕ Autre client (pas dans la liste)</option>';
 }
 function cmOptDev() { return ((CM.d && CM.d.devises) || [cmDev(), 'HTG', 'USD']).map(function (x) { return '<option value="' + esc(x) + '">' + esc(x === 'HTG' ? 'gourdes (HTG)' : x === 'USD' ? 'dollars US (USD)' : devA(x)) + '</option>'; }).join(''); }
-function cmForm(genre) {
-  CM.f = { genre: genre, photo: '' }; cmGps();
-  var h, photoTxt = genre === 'livraison' ? 'Photo du bon de livraison' : genre === 'paiement' ? 'Photo du reçu (facultatif)' : genre === 'photo' ? 'Photo' : 'Photo du bon ou du reçu';
-  if (genre === 'photo') {
+function cmForm(genre, trId) {
+  CM.f = { genre: genre, photo: '', transfert: trId || '' }; cmGps();
+  var h, photoTxt = genre === 'livraison' ? 'Photo du bon de livraison' : genre === 'paiement' ? 'Photo du reçu (facultatif)' : genre === 'photo' ? 'Photo' : genre === 'transfert' || genre === 'reception' ? 'Photo du compteur ou du manomètre du camion' : 'Photo du bon ou du reçu';
+  if (genre === 'transfert') {   // m1.47 : propane donné à un autre camion (pas d'argent)
+    var ac = (CM.d && CM.d.autres_camions) || [];
+    h = '<h1>Transfert vers un autre camion</h1><div class="sub">Propane donné à un autre camion de Red Rebel. Pas d\'argent. L\'autre camion confirme ce qu\'il a reçu.</div>' +
+      (ac.length ? '<label for="cmVers">Camion qui reçoit</label><select id="cmVers"><option value="">— choisir —</option>' + ac.map(function (c) { return '<option value="' + esc(c.code) + '">' + esc(c.nom) + '</option>'; }).join('') + '</select>' : '<div class="err">Liste des camions pas encore reçue. Il faut internet une première fois.</div>') +
+      '<label for="cmGal">Gallons donnés</label><input id="cmGal" inputmode="decimal" autocomplete="off" placeholder="seulement les chiffres">';
+  } else if (genre === 'reception') {
+    var tr = ((CM.d && CM.d.a_recevoir) || []).filter(function (x) { return x.id === trId; })[0] || {};
+    h = '<h1>Propane reçu d\'un camion</h1><div class="note">' + esc(tr.de || '') + ' a écrit <b>' + fmt(Number(tr.gallons) || 0) + ' gal</b> donnés le ' + dfr(tr.date || '').slice(0, 5) + '.</div>' +
+      '<label for="cmGal">Gallons que vous avez vraiment reçus</label><input id="cmGal" inputmode="decimal" autocomplete="off" placeholder="d\'après votre compteur"><p class="mut">Écrivez ce que montre votre compteur, même si c\'est différent.</p>';
+  } else if (genre === 'photo') {
     h = '<h1>Photo pour le bureau</h1><div class="sub">Compteur ou station du client, ou autre chose à montrer en cas de réclamation. La date, l\'heure et le lieu sont notés.</div>' +
       '<label for="cmTp">Ce que montre la photo</label><select id="cmTp">' + ((CM.d && CM.d.types_photo) || ['Compteur du client', 'Station du client', 'Autre']).map(function (x) { return '<option>' + esc(x) + '</option>'; }).join('') + '</select>' +
       '<label for="cmCli">Client (facultatif)</label><select id="cmCli" onchange="cmCliChange()">' + cmOptClients() + '</select><div id="cmNomB" class="hidden"><label for="cmNom">Nom du client</label><input id="cmNom" autocomplete="off"></div><div id="cmHist" class="hidden"></div>';
@@ -1324,6 +1341,18 @@ function cmValider() {
     if (nb(r.main) > 0 && !r.main_qui) return alerte('Écrivez le nom de la personne qui garde l\'argent.');
     if (nb(r.depose) > 0 && !f.photo) return alerte('Prenez la photo du bordereau de dépôt.');
     r.remis = String(Math.round(total * 100) / 100); CFG.set('camEmp', r.employes);
+  } else if (f.genre === 'transfert' || f.genre === 'reception') {
+    var gt = chiffres(val('cmGal'), 'Gallons'); if (gt === null) return;
+    if (gt > 20000) return alerte('Plus de 20 000 gallons : vérifiez le chiffre.');
+    r.gallons = String(gt);
+    if (f.genre === 'transfert') {
+      r.vers = val('cmVers'); if (!r.vers) return alerte('Choisissez le camion qui reçoit.');
+      r.client = (((CM.d && CM.d.autres_camions) || []).filter(function (c) { return c.code === r.vers; })[0] || {}).nom || r.vers;
+    } else {
+      var tr = ((CM.d && CM.d.a_recevoir) || []).filter(function (x) { return x.id === f.transfert; })[0] || {};
+      r.transfert = f.transfert; r.client = tr.de || '';
+    }
+    if (!f.photo) return alerte('Prenez la photo du compteur ou du manomètre.');
   } else if (f.genre === 'photo') {
     var cp = cmClient(); r.client_id = cp ? cp.id : ''; r.client = cp ? cp.nom : ''; r.detail = val('cmTp');
     if (!f.photo) return alerte('Prenez la photo.');
@@ -1965,7 +1994,7 @@ function exporterCsv() {
 }
 
 function entete() {
-  var tabs = [['rapports', 'Rapports'], ['analyse', '📊 Analyse'], ['resume', 'Résumé du jour'], ['photos', '📷 Photos'], ['bordereaux', '🧾 Bordereaux'], ['stock', IC_CITERNE + ' Stock'], ['camion', '🚚 Camion'], ['livrer', '🧭 À livrer'], ['argent', '💵 Argent'], ['messages', '✉️ Messages'], ['chat', '💬 Chat'], ['demandes', '📝 Demandes'], ['honneur', '🏅 À l\'honneur'], ['ventes', '🧾 Ventes'], ['prix', 'Prix']];
+  var tabs = [['alertes', '🚨 Alertes'], ['rapports', 'Rapports'], ['analyse', '📊 Analyse'], ['resume', 'Résumé du jour'], ['photos', '📷 Photos'], ['bordereaux', '🧾 Bordereaux'], ['stock', IC_CITERNE + ' Stock'], ['camion', '🚚 Camion'], ['livrer', '🧭 À livrer'], ['argent', '💵 Argent'], ['messages', '✉️ Messages'], ['chat', '💬 Chat'], ['demandes', '📝 Demandes'], ['honneur', '🏅 À l\'honneur'], ['rh', '👥 RH'], ['ventes', '🧾 Ventes'], ['prix', 'Prix']];
   if (D.utilisateur.role === 'management') tabs.push(['appareils', 'Téléphones']);
   return '<h1>Tableau de bord</h1><div class="sub">' + esc(D.utilisateur.nom) + ' · ' + (D.utilisateur.role === 'management' ? 'Direction' : 'Comptabilité') + ' · montants en ' + DEV + ' · <a href="#" onclick="changerCode();return false">Changer de code</a></div>' +
     '<div class="mut">Version ' + VERSION_APP + ' (build ' + (window.RRD_BUILD || 0) + ')' + (S.majPrete ? ' — <b>mise à jour ' + esc(S.majPrete) + ' prête : fermez l\'application puis rouvrez-la</b>' : S.majErreur ? ' — mise à jour impossible : ' + esc(S.majErreur) : '') + '</div>' +
@@ -1973,7 +2002,7 @@ function entete() {
 }
 function charge() { view(entete() + '<p class="mut center">Chargement…</p>'); }
 function errTab(e) { view(entete() + '<div class="err">' + esc(e.reseau ? 'Pas de connexion. Réessayez.' : e.erreur) + '</div>', '<button class="sec" onclick="tableau(T.onglet)">Réessayer</button>'); }
-function tableau(o) { T.retour = ''; T.onglet = o; charge(); ({ rapports: ongletRapports, analyse: function () { ongletAnalyse(); }, resume: ongletResume, photos: ongletPhotos, bordereaux: ongletBordereaux, stock: function () { ongletStock(); }, camion: function () { ongletCamion(); }, livrer: function () { ongletLivrer(); }, chat: function () { ecranChat(); }, demandes: function () { ongletDemandes(); }, honneur: function () { ongletHonneur(); }, ventes: function () { ongletVentes(); }, argent: function () { ongletArgent(); }, messages: function () { ongletMessages(); }, prix: ongletPrix, appareils: ongletAppareils })[o](); }
+function tableau(o) { T.retour = ''; T.onglet = o; charge(); ({ rapports: ongletRapports, analyse: function () { ongletAnalyse(); }, resume: ongletResume, photos: ongletPhotos, bordereaux: ongletBordereaux, stock: function () { ongletStock(); }, camion: function () { ongletCamion(); }, livrer: function () { ongletLivrer(); }, chat: function () { ecranChat(); }, demandes: function () { ongletDemandes(); }, honneur: function () { ongletHonneur(); }, ventes: function () { ongletVentes(); }, alertes: function () { ongletAlertes(); }, rh: function () { ongletRh(); }, argent: function () { ongletArgent(); }, messages: function () { ongletMessages(); }, prix: ongletPrix, appareils: ongletAppareils })[o](); }
 function badgeEcart(e) {
   if (e === null || e === undefined) return '<span class="badge b-warn">prix manquant</span>';
   if (Math.abs(e) < 1) return '<span class="badge b-ok">écart 0</span>';
@@ -2179,7 +2208,7 @@ function ongletCamion(data, msg) {
           (r.change ? '<div class="mut">Des opérations ont été reçues ou annulées après ce rapport.</div>' : '') + (r.note ? '<div class="mut">' + esc(r.note) + '</div>' : '')
           : '<div><b style="color:var(--bad)">⚠️ rapport du jour pas fait</b></div>') + '</div><div style="text-align:right">' + (r.fichier ? '<button class="sec" style="padding:6px 10px" onclick="phVoir(\'' + esc(r.fichier) + '\',\'r' + i + '\')">Voir</button>' : '') +
         (r.fait && dir ? '<div><a href="#" onclick="camRapAnnuler(\'' + esc(r.id) + '\');return false">Annuler</a></div>' : '') + '</div></div><div id="phvr' + i + '"></div></div>';
-    }).join('') + '<h2>Opérations</h2>';
+    }).join('') + camTransfertsHtml(d, dir) + '<h2>Opérations</h2>';
     if (!d.ops.length) h += '<p class="mut">Aucune opération pour ces dates.</p>';
     else h += '<table><tr><th>Date</th><th>Opération</th><th class="n">Détail</th><th></th></tr>' + d.ops.map(function (o, i) {
       return '<tr' + (o.annule ? ' style="opacity:.5"' : '') + '><td>' + dfr(o.date).slice(0, 5) + '<div class="mut">' + esc(o.heure) + '</div></td><td><b>' + esc(o.client || o.fournisseur || o.detail) + '</b>' + (o.annule ? ' <span class="badge">annulée</span>' : '') +
@@ -2368,7 +2397,8 @@ function ongletDemandes(data, msg) {
         (x.message ? '<div style="white-space:pre-wrap;margin-top:6px">' + esc(x.message) + '</div>' : '') + (x.note ? '<div class="mut" style="margin-top:4px">Note : ' + esc(x.note) + '</div>' : '') +
         (dir ? '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + d.statuts.filter(function (s) { return s !== x.statut; }).map(function (s) { return '<button class="sec" style="padding:6px 10px" onclick="demandeStatut(\'' + esc(x.id) + '\',\'' + esc(s) + '\')">Marquer « ' + esc(s) + ' »</button>'; }).join('') + '</div>' : '') + '</div>';
     });
-    view(h);
+    h += '<div id="livBox"><p class="mut">Demandes de livraison…</p></div>';
+    view(h); livCharger();
   };
   if (data) return rendre(data);
   call('demandes').then(function (d) { rendre(d); }).catch(errTab);
@@ -2377,6 +2407,258 @@ function demandeStatut(id, statut) {
   var note = prompt('Note (facultatif) : ce qui a été dit ou décidé') ;
   if (note === null) return;
   call('demandeStatut', { id: id, statut: statut, note: note }).then(function (d) { ongletDemandes(d, 'Demande marquée « ' + statut + ' ».'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+/* ----- m1.47 : transferts entre camions (bureau) ----- */
+function camTransfertsHtml(d, dir) {
+  var l = d.transferts || []; if (!l.length) return '';
+  return '<h2>Transferts entre camions</h2>' + l.map(function (x) {
+    var etat = !x.recu ? '<b style="color:var(--warn)">⏳ pas encore confirmé par ' + esc(x.vers_nom) + '</b>' : Math.abs(Number(x.ecart) || 0) >= 1 ? '<b style="color:var(--bad)">⚠️ reçu ' + fmt(Number(x.recu_gal)) + ' gal (écart ' + fmt(Number(x.ecart)) + ')</b>' : '<span style="color:var(--ok)">✅ reçu ' + fmt(Number(x.recu_gal)) + ' gal' + (x.recu_par === 'bureau' ? ' (confirmé par le bureau)' : '') + '</span>';
+    return '<div class="card"><div class="row"><div><b>' + esc(x.de_nom) + ' → ' + esc(x.vers_nom) + '</b> · ' + fmt(Number(x.gallons)) + ' gal<div class="mut">' + dfr(x.date).slice(0, 5) + ' à ' + esc(x.heure) + (x.note ? ' · ' + esc(x.note) : '') + '</div><div>' + etat + '</div></div>' +
+      '<div style="text-align:right">' + (x.fichier ? '<button class="sec" style="padding:6px 10px" onclick="phVoir(\'' + esc(x.fichier) + '\',\'t' + esc(x.id) + '\')">Photo</button>' : '') + (x.recu_fichier ? '<div><button class="sec" style="padding:6px 10px;margin-top:4px" onclick="phVoir(\'' + esc(x.recu_fichier) + '\',\'u' + esc(x.id) + '\')">Photo reçue</button></div>' : '') +
+      (!x.recu && dir ? '<div><button style="padding:6px 10px;margin-top:4px" onclick="camTrConfirmer(\'' + esc(x.id) + '\',' + Number(x.gallons) + ')">Confirmer</button></div>' : '') + '</div></div><div id="phvt' + esc(x.id) + '"></div><div id="phvu' + esc(x.id) + '"></div></div>';
+  }).join('');
+}
+function camTrConfirmer(id, gal) {
+  var g = prompt('Gallons reçus par le camion (d\'après son compteur)', String(gal)); if (g === null) return;
+  var n = prompt('Comment le savez-vous ? (ex. appel du chauffeur, photo reçue par WhatsApp)'); if (n === null) return;
+  call('camTransfertConfirmer', { id: id, gallons: g, note: n, vue: camVue() }).then(function (d) { ongletCamion(d, 'Transfert confirmé.'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+/* ----- m1.47 : dépôts des rapports rapprochés des bordereaux ----- */
+function depCharger() {
+  call('depots', { jours: 21 }).then(function (d) {
+    var box = $('depCtl'); if (!box) return;
+    var pb = d.depots.filter(function (x) { return x.statut !== 'ok'; }), ok = d.depots.length - pb.length;
+    var lib = { manque: '<b style="color:var(--bad)">aucun bordereau</b>', ecart: '<b style="color:var(--bad)">autre montant</b>', usd: '<b style="color:var(--warn)">en USD, à vérifier</b>' };
+    var h = '<h2>Dépôts des rapports et bordereaux (21 jours)</h2><div class="card">' + ok + ' dépôt(s) avec leur bordereau ✓ · <b>' + pb.length + '</b> à vérifier' +
+      '<div class="mut">Dépôt du rapport (' + esc(DEV) + ') comparé aux bordereaux de la station (5 HTG = 1 HTD), du jour d\'avant à 3 jours après. Avant le 25/11, les bordereaux envoyés par Telegram comptent aussi.</div></div>';
+    if (pb.length) h += '<table><tr><th>Rapport</th><th>Station</th><th class="n">Dépôt</th><th>Bordereau</th></tr>' + pb.map(function (x) {
+      return '<tr><td>' + dfr(x.date).slice(0, 5) + (x.periode ? '<div class="mut">' + esc(libPer(x.periode)) + '</div>' : '') + '</td><td>' + esc(x.nom) + '<div class="mut">' + esc(x.employe) + '</div></td><td class="n">' + fmt(x.depot) + '</td><td>' + lib[x.statut] +
+        x.bordereaux.map(function (b) { return '<div class="mut">' + dfr(b.date).slice(0, 5) + ' · ' + fmt(b.montant) + ' ' + esc(devA(b.devise)) + (x.statut === 'ecart' ? '' : '') + '</div>'; }).join('') + (x.statut === 'ecart' ? '<div class="mut">écart ' + fmt(x.ecart) + '</div>' : '') + '</td></tr>';
+    }).join('') + '</table>';
+    if (d.bordereaux_seuls.length) h += '<h2>Bordereaux sans dépôt dans un rapport</h2><table>' + d.bordereaux_seuls.map(function (b) { return '<tr><td>' + dfr(b.date).slice(0, 5) + '</td><td>' + esc(b.nom) + '<div class="mut">' + esc(b.beneficiaire) + '</div></td><td class="n">' + fmt(b.montant) + ' ' + esc(devA(b.devise)) + '</td></tr>'; }).join('') + '</table>';
+    box.innerHTML = h;
+  }).catch(function (e) { var box = $('depCtl'); if (box) box.innerHTML = '<div class="err">' + esc(e.erreur || 'Pas de connexion.') + '</div>'; });
+}
+/* ----- m1.47 : alertes (ce que disaient les courriels du soir) ----- */
+function ongletAlertes() {
+  call('alertes').then(function (d) {
+    var coul = { P1: 'var(--bad)', P2: 'var(--warn)', P3: 'var(--mut, #888)' };
+    var h = entete() + '<div class="card"><b>' + (d.total ? d.total + ' point(s) à regarder' : '✅ Rien à signaler') + '</b><div class="mut">Calculé le ' + esc(dfr(d.calcule_le.slice(0, 10)).slice(0, 5) + ' à ' + d.calcule_le.slice(11, 16)) + '. P1 = urgent, P2 = à faire aujourd\'hui, P3 = à surveiller.</div></div>';
+    d.sections.forEach(function (s) {
+      h += '<div class="card" style="border-left:5px solid ' + (coul[s.niveau] || '#888') + '"><div class="row"><div><b>' + esc(s.titre) + '</b> <span class="badge">' + esc(s.niveau) + '</span></div>' + (s.onglet ? '<div><button class="sec" style="padding:6px 10px" onclick="tableau(\'' + esc(s.onglet) + '\')">Ouvrir</button></div>' : '') + '</div>' +
+        s.lignes.map(function (l) { return '<div style="margin-top:4px">• ' + esc(l) + '</div>'; }).join('') + '</div>';
+    });
+    view(h, '<button class="sec" onclick="tableau(\'alertes\')">🔄 Actualiser</button>');
+  }).catch(errTab);
+}
+/* ----- m1.47 : demandes de livraison en vrac (site) ----- */
+function livCharger() {
+  call('livraisons').then(function (d) {
+    var box = $('livBox'); if (!box) return;
+    var dir = D.utilisateur.role === 'management', coul = { 'nouvelle': 'var(--bad)', 'contactée': 'var(--warn)', 'classée': 'var(--ok)' };
+    var h = '<div class="card" style="margin-top:18px"><b>Demandes de livraison en vrac</b><div class="mut">Formulaire « Livraison en vrac » du site. Onglet « Demandes livraison (site) » de la feuille privée.</div></div>';
+    if (!d.livraisons.length) h += '<p class="mut">Aucune demande pour l\'instant.</p>';
+    d.livraisons.forEach(function (x) {
+      var wa = String(x.telephone).replace(/[^0-9]/g, ''); if (wa.length === 8) wa = '509' + wa;
+      h += '<div class="card"><div class="row"><div><b>' + esc(x.nom) + '</b>' + (x.entreprise ? ' — ' + esc(x.entreprise) : '') + '<div class="mut">' + esc(x.zone) + ' · ' + esc(x.genre) + ' · reçue le ' + esc(dfr(x.recu_le.slice(0, 10)).slice(0, 5)) + '</div></div>' +
+        '<div style="text-align:right"><b style="color:' + (coul[x.statut] || 'inherit') + '">' + esc(x.statut) + '</b></div></div>' +
+        '<div>📞 <a href="tel:' + esc(wa) + '">' + esc(x.telephone) + '</a>' + (wa.length >= 10 ? ' · <a href="https://wa.me/' + esc(wa) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') + (x.email ? ' · ✉️ <a href="mailto:' + esc(x.email) + '">' + esc(x.email) + '</a>' : '') + '</div>' +
+        (x.gallons ? '<div class="mut">Quantité : ' + esc(x.gallons) + ' gal · ' + esc(x.frequence) + '</div>' : x.frequence ? '<div class="mut">' + esc(x.frequence) + '</div>' : '') +
+        (x.message ? '<div style="white-space:pre-wrap;margin-top:6px">' + esc(x.message) + '</div>' : '') + (x.note ? '<div class="mut">Note : ' + esc(x.note) + '</div>' : '') +
+        (dir ? '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + d.statuts.filter(function (s) { return s !== x.statut; }).map(function (s) { return '<button class="sec" style="padding:6px 10px" onclick="livStatut(\'' + esc(x.id) + '\',\'' + esc(s) + '\')">Marquer « ' + esc(s) + ' »</button>'; }).join('') + '</div>' : '') + '</div>';
+    });
+    box.innerHTML = h;
+  }).catch(function (e) { var box = $('livBox'); if (box) box.innerHTML = '<div class="err">' + esc(e.erreur || 'Pas de connexion.') + '</div>'; });
+}
+function livStatut(id, statut) {
+  var note = prompt('Note (facultatif) : ce qui a été dit ou décidé'); if (note === null) return;
+  call('livStatut', { id: id, statut: statut, note: note }).then(function () { livCharger(); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+/* ----- m1.47 : ressources humaines ----- */
+var RH = { vue: 'candidatures', d: null, emp: null, fichier: '' };
+function rhTel(v) { return String(v || '').replace(/^’/, ''); }
+function rhWa(v) { var w = String(v || '').replace(/[^0-9]/g, ''); if (w.length === 8) w = '509' + w; return w.length >= 10 ? w : ''; }
+function ongletRh(d, msg) {
+  if (d) { RH.d = d; return rhRendre(msg); }
+  call('rh').then(function (x) { RH.d = x; rhRendre(msg); }).catch(errTab);
+}
+function rhRendre(msg) {
+  var d = RH.d, h = entete() + (msg ? '<div class="okb">' + esc(msg) + '</div>' : '');
+  var nouv = d.candidatures.filter(function (c) { return c.statut === 'nouvelle'; }).length, actifs = d.employes.filter(function (e) { return e.statut !== 'parti'; }).length;
+  h += '<div class="tabs">' + [['candidatures', '📨 Candidatures' + (nouv ? ' (' + nouv + ')' : '')], ['employes', '🧑‍🔧 Employés (' + actifs + ')'], ['postes', '📌 Postes (' + d.postes.filter(function (p) { return p.ouvert === 'oui'; }).length + ' ouverts)']].map(function (t) {
+    return '<button class="' + (RH.vue === t[0] ? '' : 'sec') + '" onclick="RH.vue=\'' + t[0] + '\';rhRendre()">' + t[1] + '</button>'; }).join('') + '</div>';
+  if (RH.vue === 'candidatures') h += rhCandidaturesHtml(d);
+  else if (RH.vue === 'employes') h += rhEmployesHtml(d);
+  else h += rhPostesHtml(d);
+  view(h);
+}
+function rhOpts(l, v, vide) { return (vide ? '<option value="">' + esc(vide) + '</option>' : '') + l.map(function (x) { var k = typeof x === 'string' ? x : x.code, n = typeof x === 'string' ? x : x.nom; return '<option value="' + esc(k) + '"' + (k === v ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join(''); }
+function rhCandidaturesHtml(d) {
+  var f = RH.filtre || 'actives', coul = { 'nouvelle': 'var(--bad)', 'présélection': 'var(--warn)', 'entretien': 'var(--warn)', 'retenue': 'var(--ok)', 'embauchée': 'var(--ok)', 'refusée': '#888', 'archivée': '#888' };
+  var l = d.candidatures.filter(function (c) { return f === 'toutes' ? true : f === 'actives' ? ['refusée', 'archivée', 'embauchée'].indexOf(c.statut) < 0 : c.statut === f; });
+  var h = '<label>Afficher</label><select onchange="RH.filtre=this.value;rhRendre()">' + rhOpts([{ code: 'actives', nom: 'En cours' }, { code: 'toutes', nom: 'Toutes' }].concat(d.statuts_c.map(function (s) { return { code: s, nom: s }; })), f) + '</select>';
+  h += '<p class="mut">Les candidatures arrivent du site (page « Emplois »). Un numéro de téléphone ou un CV ne sert qu\'au recrutement.</p>';
+  if (!l.length) h += '<p class="mut">Aucune candidature.</p>';
+  l.forEach(function (c) {
+    var wa = rhWa(c.telephone);
+    h += '<div class="card"><div class="row"><div><b>' + esc(c.nom) + '</b> — ' + esc(c.poste) + '<div class="mut">' + esc(c.zone) + ' · reçue le ' + esc(dfr(c.recu_le.slice(0, 10)).slice(0, 5)) + (c.langue && c.langue !== 'fr' ? ' · page en ' + ({ ht: 'créole', en: 'anglais' }[c.langue] || c.langue) : '') + '</div></div>' +
+      '<div style="text-align:right"><b style="color:' + (coul[c.statut] || 'inherit') + '">' + esc(c.statut) + '</b>' + (c.score ? '<div>' + '★★★★★'.slice(0, Number(c.score)) + '<span class="mut">' + '★★★★★'.slice(Number(c.score)) + '</span></div>' : '') + '</div></div>' +
+      '<div>📞 <a href="tel:' + esc(rhTel(c.telephone)) + '">' + esc(rhTel(c.telephone)) + '</a>' + (wa ? ' · <a href="https://wa.me/' + wa + '" target="_blank" rel="noopener">WhatsApp</a>' : '') + (c.email ? ' · ✉️ <a href="mailto:' + esc(c.email) + '">' + esc(c.email) + '</a>' : '') + '</div>' +
+      (c.experience ? '<div style="white-space:pre-wrap;margin-top:6px"><span class="mut">Expérience :</span> ' + esc(c.experience) + '</div>' : '') + (c.message ? '<div style="white-space:pre-wrap;margin-top:4px">' + esc(c.message) + '</div>' : '') +
+      '<div class="mut">' + [c.permis ? 'Permis de conduire : ' + esc(c.permis) : '', c.disponible ? 'Disponible : ' + esc(c.disponible) : '', c.entretien_le ? '<b>Entretien : ' + esc(dfr(c.entretien_le.slice(0, 10)).slice(0, 5) + ' ' + c.entretien_le.slice(11, 16)) + '</b>' : ''].filter(String).join(' · ') + '</div>' +
+      (c.notes ? '<div class="mut" style="white-space:pre-wrap">Notes : ' + esc(c.notes) + '</div>' : '') + (c.employe_id ? '<div>Fiche employé : <a href="#" onclick="rhVoirEmp(\'' + esc(c.employe_id) + '\');return false">' + esc(c.employe_id) + '</a></div>' : '') +
+      '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + (c.a_cv ? '<button class="sec" style="padding:6px 10px" onclick="rhFichier(\'' + esc(c.id) + '\')">📄 CV</button>' : '') +
+      (d.peut_modifier && !c.employe_id ? '<button class="sec" style="padding:6px 10px" onclick="rhCandForm(\'' + esc(c.id) + '\')">✏️ Suivi</button><button style="padding:6px 10px" onclick="rhEmbForm(\'' + esc(c.id) + '\')">✅ Embaucher</button>' : '') + '</div><div id="rhc' + esc(c.id) + '"></div></div>';
+  });
+  return h + '<div id="rhFich"></div>';
+}
+function rhCandForm(id) {
+  var c = RH.d.candidatures.filter(function (x) { return x.id === id; })[0], box = $('rhc' + id); if (!c || !box) return;
+  box.innerHTML = '<div class="note"><label>Statut</label><select id="rcSt">' + rhOpts(RH.d.statuts_c.filter(function (s) { return s !== 'embauchée'; }), c.statut) + '</select>' +
+    '<div class="row"><div><label>Entretien (jour)</label><input type="date" id="rcJ" value="' + esc(c.entretien_le.slice(0, 10)) + '"></div><div><label>Heure</label><input type="time" id="rcH" value="' + esc(c.entretien_le.slice(11, 16)) + '"></div></div>' +
+    '<label>Note sur 5 (après l\'entretien)</label><select id="rcSc">' + rhOpts(['', '1', '2', '3', '4', '5'], c.score) + '</select>' +
+    '<label>Note (ajoutée au dossier)</label><textarea id="rcNo" maxlength="500" placeholder="ce qui a été dit, points forts, doutes"></textarea>' +
+    '<div style="margin-top:8px"><button onclick="rhCandOk(\'' + esc(id) + '\')">Enregistrer</button></div></div>';
+}
+function rhCandOk(id) {
+  var j = $('rcJ').value, hh = $('rcH').value;
+  call('rhCandidature', { id: id, statut: $('rcSt').value, entretien_le: j ? j + (hh ? ' ' + hh : '') : '', score: $('rcSc').value, note: $('rcNo').value }).then(function (d) { ongletRh(d, 'Candidature mise à jour.'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+function rhEmbForm(id) {
+  var c = RH.d.candidatures.filter(function (x) { return x.id === id; })[0], box = $('rhc' + id); if (!c || !box) return;
+  box.innerHTML = '<div class="note"><b>Embaucher ' + esc(c.nom) + '</b><label>Poste</label><input id="reP" value="' + esc(c.poste.replace(/^Candidature spontanée – ?/, '')) + '">' +
+    '<label>Station, camion ou bureau</label><select id="reA">' + rhOpts(RH.d.affectations, '', '— choisir —') + '</select><label>Date d\'embauche</label><input type="date" id="reD" value="' + RH.d.aujourdhui + '">' +
+    '<p class="mut">Une fiche employé est créée, avec la liste d\'accueil (contrat, pièce d\'identité, formation…). Le code de l\'application se donne dans l\'onglet « Téléphones ».</p>' +
+    '<div style="margin-top:8px"><button onclick="rhEmbOk(\'' + esc(id) + '\')">Créer la fiche employé</button></div></div>';
+}
+function rhEmbOk(id) {
+  call('rhEmbaucher', { id: id, poste: $('reP').value, affectation: $('reA').value, date_embauche: $('reD').value }).then(function (d) { RH.vue = 'employes'; ongletRh(d, 'Fiche employé créée.'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+function rhEmployesHtml(d) {
+  var f = RH.efiltre || 'presents', l = d.employes.filter(function (e) { return f === 'tous' ? true : f === 'presents' ? e.statut !== 'parti' : e.affectation === f; });
+  var h = '<div class="row"><div><label>Afficher</label><select onchange="RH.efiltre=this.value;rhRendre()">' + rhOpts([{ code: 'presents', nom: 'Employés présents' }, { code: 'tous', nom: 'Tous (avec les anciens)' }].concat(d.affectations), f) + '</select></div>' +
+    (d.peut_modifier ? '<div style="align-self:end"><button class="sec" onclick="rhEmpForm(\'\')">➕ Nouvel employé</button></div>' : '') + '</div><div id="rhEmpF"></div>';
+  if (!l.length) h += '<p class="mut">Aucun employé enregistré. Les fiches se créent depuis une candidature (« Embaucher ») ou avec « Nouvel employé ».</p>';
+  var acc = d.accueil.length;
+  l.forEach(function (e) {
+    var faits = e.accueil ? e.accueil.split(',').length : 0;
+    h += '<div class="card"' + (e.statut === 'parti' ? ' style="opacity:.55"' : '') + '><div class="row"><div><b>' + esc((e.prenom ? e.prenom + ' ' : '') + e.nom) + '</b> — ' + esc(e.poste) + '<div class="mut">' + esc(e.affectation_nom || '—') + (e.date_embauche ? ' · depuis le ' + esc(dfr(e.date_embauche)) : '') + '</div></div>' +
+      '<div style="text-align:right"><b>' + esc(e.statut) + '</b>' + (e.en_conge ? '<div style="color:var(--warn)">en congé ' + esc(e.en_conge) + '</div>' : '') + (e.avertissements ? '<div style="color:var(--bad)">' + e.avertissements + ' avertissement(s) (12 mois)</div>' : '') + '</div></div>' +
+      '<div class="mut">Accueil : ' + faits + '/' + acc + (faits < acc && e.statut !== 'parti' ? ' — <span style="color:var(--warn)">à compléter</span>' : ' ✓') + ' · dossier : ' + e.nb_dossier + ' élément(s)</div>' +
+      '<div style="margin-top:8px"><button class="sec" style="padding:6px 10px" onclick="rhVoirEmp(\'' + esc(e.id) + '\')">📁 Ouvrir le dossier</button></div></div>';
+  });
+  return h;
+}
+function rhEmpForm(id) {
+  var d = RH.d, e = d.employes.filter(function (x) { return x.id === id; })[0] || { statut: 'actif', devise: 'HTG', periodicite: 'par mois' }, box = $('rhEmpF') || $('rhDosF'); if (!box) return;
+  var acc = (e.accueil || '').split(',');
+  box.innerHTML = '<div class="note"><b>' + (id ? 'Modifier ' + esc(e.id) : 'Nouvel employé') + '</b><div class="row"><div><label>Prénom</label><input id="efPr" value="' + esc(e.prenom || '') + '"></div><div><label>Nom</label><input id="efNo" value="' + esc(e.nom || '') + '"></div></div>' +
+    '<div class="row"><div><label>Téléphone</label><input id="efTe" inputmode="tel" value="' + esc(rhTel(e.telephone)) + '"></div><div><label>Courriel</label><input id="efMa" value="' + esc(e.email || '') + '"></div></div>' +
+    '<div class="row"><div><label>Poste</label><select id="efPo">' + rhOpts(d.genres, e.poste, '— choisir —') + (e.poste && d.genres.indexOf(e.poste) < 0 ? '<option selected>' + esc(e.poste) + '</option>' : '') + '</select></div><div><label>Station, camion ou bureau</label><select id="efAf">' + rhOpts(d.affectations, e.affectation, '— choisir —') + '</select></div></div>' +
+    '<div class="row"><div><label>Date d\'embauche</label><input type="date" id="efDe" value="' + esc(e.date_embauche || '') + '"></div><div><label>Statut</label><select id="efSt">' + rhOpts(d.statuts_e, e.statut) + '</select></div></div>' +
+    '<label>Contact en cas d\'urgence (nom et téléphone)</label><input id="efUr" value="' + esc(e.contact_urgence || '') + '">' +
+    '<div class="row"><div><label>Salaire</label><input id="efSa" inputmode="decimal" value="' + esc(e.salaire || '') + '"></div><div><label>Monnaie</label><select id="efDv">' + rhOpts(['HTG', 'HTD', 'USD'], e.devise || 'HTG') + '</select></div><div><label>Payé</label><select id="efPe">' + rhOpts(['par mois', 'par quinzaine', 'par semaine', 'par jour'], e.periodicite || 'par mois') + '</select></div></div>' +
+    '<label>Accueil (cochez ce qui est fait)</label>' + d.accueil.map(function (a) { return '<label style="display:flex;gap:10px;align-items:center;color:var(--txt);font-size:15px;margin:4px 0"><input type="checkbox" class="efAc" style="width:auto" value="' + a[0] + '"' + (acc.indexOf(a[0]) >= 0 ? ' checked' : '') + '>' + esc(a[1]) + '</label>'; }).join('') +
+    '<label>Notes</label><textarea id="efNt" maxlength="1500">' + esc(e.notes || '') + '</textarea>' +
+    '<div style="margin-top:8px"><button onclick="rhEmpOk(\'' + esc(id) + '\')">Enregistrer</button> <button class="sec" onclick="this.parentNode.parentNode.innerHTML=\'\'">Fermer</button></div></div>';
+}
+function rhEmpOk(id) {
+  var acc = []; document.querySelectorAll('.efAc').forEach(function (x) { if (x.checked) acc.push(x.value); });
+  var p = { id: id, prenom: $('efPr').value, nom: $('efNo').value, telephone: $('efTe').value, email: $('efMa').value, poste: $('efPo').value, affectation: $('efAf').value, date_embauche: $('efDe').value, statut: $('efSt').value,
+    contact_urgence: $('efUr').value, salaire: $('efSa').value, devise: $('efDv').value, periodicite: $('efPe').value, accueil: acc, notes: $('efNt').value };
+  call('rhEmploye', p).then(function (d) { RH.d = d; if (id) rhVoirEmp(id, 'Fiche enregistrée.'); else { RH.vue = 'employes'; rhRendre('Employé ajouté.'); } }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+function rhVoirEmp(id, msg) {
+  call('rhDossier', { employe_id: id }).then(function (x) { rhDossierRendre(x, msg); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+function rhDossierRendre(x, msg) {
+  RH.emp = x; var e = x.employe, d = RH.d, aff = (d.affectations.filter(function (a) { return a.code === e.affectation; })[0] || {}).nom || e.affectation;
+  var acc = (e.accueil || '').split(','), wa = rhWa(e.telephone);
+  var h = entete() + (msg ? '<div class="okb">' + esc(msg) + '</div>' : '') + '<button class="sec" onclick="RH.vue=\'employes\';ongletRh()">← Tous les employés</button>' +
+    '<h2>' + esc((e.prenom ? e.prenom + ' ' : '') + e.nom) + ' <span class="badge">' + esc(e.id) + '</span></h2><div class="card"><div><b>' + esc(e.poste) + '</b> · ' + esc(aff || '—') + ' · <b>' + esc(e.statut) + '</b></div>' +
+    '<div class="mut">' + (e.date_embauche ? 'Embauché(e) le ' + esc(dfr(e.date_embauche)) : 'Date d\'embauche à écrire') + (e.date_depart ? ' · parti(e) le ' + esc(dfr(e.date_depart)) + (e.motif_depart ? ' (' + esc(e.motif_depart) + ')' : '') : '') + '</div>' +
+    '<div>📞 ' + (e.telephone ? '<a href="tel:' + esc(rhTel(e.telephone)) + '">' + esc(rhTel(e.telephone)) + '</a>' + (wa ? ' · <a href="https://wa.me/' + wa + '" target="_blank" rel="noopener">WhatsApp</a>' : '') : '—') + (e.email ? ' · ✉️ ' + esc(e.email) : '') + '</div>' +
+    (e.contact_urgence ? '<div class="mut">Urgence : ' + esc(e.contact_urgence) + '</div>' : '') + (e.salaire !== '' ? '<div class="mut">Salaire : ' + fmt(Number(e.salaire)) + ' ' + esc(e.devise) + ' ' + esc(e.periodicite) + '</div>' : '') +
+    '<div class="mut">Accueil : ' + x.accueil.map(function (a) { return (acc.indexOf(a[0]) >= 0 ? '✅ ' : '⬜ ') + esc(a[1]); }).join(' · ') + '</div>' +
+    (e.notes ? '<div style="white-space:pre-wrap;margin-top:6px">' + esc(e.notes) + '</div>' : '') + (x.candidature ? '<div class="mut" style="margin-top:6px">Candidature ' + esc(x.candidature.id) + ' (' + esc(x.candidature.poste) + ')' + (x.candidature.a_cv ? ' · <a href="#" onclick="rhFichier(\'' + esc(x.candidature.id) + '\');return false">CV</a>' : '') + '</div>' : '') +
+    (x.peut_modifier ? '<div style="margin-top:8px"><button class="sec" style="padding:6px 10px" onclick="rhEmpForm(\'' + esc(e.id) + '\')">✏️ Modifier la fiche</button></div>' : '') + '</div><div id="rhDosF"></div><div id="rhFich"></div>';
+  if (x.peut_modifier) h += '<h2>Ajouter au dossier</h2><div class="note"><div class="row"><div><label>Type</label><select id="evT" onchange="rhEvType()">' + rhOpts(x.evenements_types.filter(function (t) { return t !== 'embauche'; }), 'note') + '</select></div><div><label>Date</label><input type="date" id="evD" value="' + RH.d.aujourdhui + '"></div></div>' +
+    '<div class="row hidden" id="evPer"><div><label>Du</label><input type="date" id="evDe"></div><div><label>Au</label><input type="date" id="evFi"></div></div>' +
+    '<div class="hidden" id="evAffB"><label>Nouvelle affectation</label><select id="evAff">' + rhOpts(d.affectations, e.affectation) + '</select></div>' +
+    '<div class="hidden" id="evSalB"><label>Nouveau salaire (' + esc(e.devise || 'HTG') + ' ' + esc(e.periodicite || 'par mois') + ')</label><input id="evSal" inputmode="decimal"></div>' +
+    '<label>Détail</label><textarea id="evX" maxlength="1000" placeholder="ce qui s\'est passé, ce qui a été décidé"></textarea>' +
+    '<label>Pièce jointe (photo ou PDF, facultatif ; obligatoire pour « document »)</label><input type="file" id="evF" accept="image/*,application/pdf">' +
+    '<div style="margin-top:8px"><button id="evOk" onclick="rhEvOk(\'' + esc(e.id) + '\')">Ajouter</button></div></div>';
+  h += '<h2>Dossier</h2>';
+  if (!x.evenements.length) h += '<p class="mut">Rien pour l\'instant.</p>';
+  var ic = { embauche: '🟢', affectation: '🔀', formation: '🎓', 'félicitation': '🏅', avertissement: '⚠️', retard: '⏰', absence: '🚫', 'congé': '🌴', maladie: '🤒', salaire: '💵', document: '📄', note: '📝', sortie: '🔴' };
+  x.evenements.forEach(function (v) {
+    var ann = String(v.annule || '').indexOf('oui') === 0;
+    h += '<div class="card"' + (ann ? ' style="opacity:.5"' : '') + '><div class="row"><div><b>' + (ic[v.type] || '•') + ' ' + esc(v.type) + '</b> · ' + esc(dfr(v.date)) + (v.debut ? ' · du ' + esc(dfr(v.debut).slice(0, 5)) + (v.fin ? ' au ' + esc(dfr(v.fin).slice(0, 5)) : '') : '') + (ann ? ' <span class="badge">annulé</span>' : '') +
+      '<div class="mut">par ' + esc(v.par) + ', le ' + esc(dfr(v.le.slice(0, 10)).slice(0, 5)) + '</div></div><div style="text-align:right">' + (v.a_fichier ? '<button class="sec" style="padding:6px 10px" onclick="rhFichier(\'' + esc(v.id) + '\')">📄 Voir</button>' : '') +
+      (x.peut_modifier && !ann && v.type !== 'embauche' ? '<div><a href="#" onclick="rhEvAnnuler(\'' + esc(v.id) + '\');return false">Annuler</a></div>' : '') + '</div></div>' + (v.detail ? '<div style="white-space:pre-wrap">' + esc(v.detail) + '</div>' : '') + '</div>';
+  });
+  view(h);
+}
+function rhEvType() { var t = $('evT').value; $('evPer').classList.toggle('hidden', ['congé', 'maladie', 'absence', 'formation'].indexOf(t) < 0); $('evAffB').classList.toggle('hidden', t !== 'affectation'); $('evSalB').classList.toggle('hidden', t !== 'salaire'); }
+function rhEvOk(empId) {
+  var f = $('evF').files && $('evF').files[0], b = $('evOk'), go = function (data) {
+    b.disabled = true; b.textContent = 'Envoi…';
+    call('rhEvenement', { employe_id: empId, type: $('evT').value, date: $('evD').value, debut: $('evDe').value, fin: $('evFi').value, affectation: $('evAff').value, salaire: $('evSal').value, detail: $('evX').value, fichier: data || '' })
+      .then(function (x) { rhDossierRendre(x, 'Ajouté au dossier.'); call('rh').then(function (d) { RH.d = d; }).catch(function () { }); })
+      .catch(function (e) { b.disabled = false; b.textContent = 'Ajouter'; alerte(e.erreur || 'Pas de connexion.'); });
+  };
+  if (!f) return go('');
+  if (f.size > 4 * 1024 * 1024) return alerte('Fichier trop lourd (4 Mo au plus).');
+  if (f.type.indexOf('image/') === 0 && f.type !== 'image/png') {   // photo : réduite en JPEG
+    var img = new Image(), url = URL.createObjectURL(f);
+    img.onload = function () { var k = Math.min(1, 1800 / Math.max(img.width, img.height)), cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url); go(cv.toDataURL('image/jpeg', 0.8)); };
+    img.onerror = function () { alerte('Photo illisible.'); }; img.src = url; return;
+  }
+  var rd = new FileReader(); rd.onload = function () { go(rd.result); }; rd.readAsDataURL(f);
+}
+function rhEvAnnuler(id) {
+  var m = prompt('Pourquoi annuler cet élément du dossier ?'); if (!m) return;
+  call('rhEvenementAnnuler', { id: id, motif: m }).then(function (x) { rhDossierRendre(x, 'Élément annulé (il reste visible, barré).'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+function rhFichier(id) {
+  var box = $('rhFich'); if (box) box.innerHTML = '<p class="mut">Ouverture du fichier…</p>';
+  call('rhFichier', { id: id }).then(function (f) {
+    if (f.type.indexOf('image/') === 0) { if (box) { box.innerHTML = '<div class="card"><b>' + esc(f.nom) + '</b> <button class="sec" style="padding:4px 8px" onclick="$(\'rhFich\').innerHTML=\'\'">Fermer</button><img class="photo" src="' + f.donnees + '" alt=""></div>'; box.scrollIntoView(); } return; }
+    if (box) box.innerHTML = '';
+    if (!WEB && NAT.Filesystem) {
+      NAT.Filesystem.writeFile({ path: f.nom, data: f.donnees.split(',')[1], directory: 'DOCUMENTS' }).then(function () { alerte('Fichier enregistré dans « Documents » : ' + f.nom); }).catch(function () { alerte('Impossible d\'enregistrer le fichier. Utilisez la version web.'); });
+      return;
+    }
+    var a = document.createElement('a'); a.href = f.donnees; a.download = f.nom; document.body.appendChild(a); a.click(); a.remove();
+  }).catch(function (e) { if (box) box.innerHTML = '<div class="err">' + esc(e.erreur || 'Pas de connexion.') + '</div>'; });
+}
+function rhPostesHtml(d) {
+  var h = d.peut_modifier ? '<button class="sec" onclick="rhPosteForm(\'\')">➕ Nouveau poste</button><div id="rhPoF"></div>' : '';
+  h += '<p class="mut">Un poste « ouvert » s\'affiche sur la page « Emplois » du site, en français, créole et anglais si les textes sont écrits (sinon en français). Pas de ville ni de nom de station dans les textes publiés : le lieu reste dans « Lieu (interne) ».</p>';
+  if (!d.postes.length) h += '<p class="mut">Aucun poste. Sans poste ouvert, le site propose une candidature spontanée.</p>';
+  d.postes.forEach(function (p) {
+    var n = d.candidatures.filter(function (c) { return c.poste_id === p.id; }).length;
+    h += '<div class="card"' + (p.ouvert === 'oui' ? '' : ' style="opacity:.55"') + '><div class="row"><div><b>' + esc(p.titre) + '</b> <span class="badge">' + (p.ouvert === 'oui' ? 'ouvert' : 'fermé') + '</span><div class="mut">' + esc(p.genre) + (p.lieu ? ' · lieu (interne) : ' + esc(p.lieu) : '') + ' · ' + n + ' candidature(s)</div></div>' +
+      (d.peut_modifier ? '<div><button class="sec" style="padding:6px 10px" onclick="rhPosteForm(\'' + esc(p.id) + '\')">✏️</button></div>' : '') + '</div>' + (p.description ? '<div style="white-space:pre-wrap">' + esc(p.description) + '</div>' : '') + (p.exigences ? '<div class="mut" style="white-space:pre-wrap">Exigences : ' + esc(p.exigences) + '</div>' : '') +
+      '<div class="mut">Créole : ' + (p.titre_ht ? '✓' : '—') + ' · anglais : ' + (p.titre_en ? '✓' : '—') + '</div></div>';
+  });
+  return h;
+}
+function rhPosteForm(id) {
+  var d = RH.d, p = d.postes.filter(function (x) { return x.id === id; })[0] || { ouvert: 'oui' }, box = $('rhPoF'); if (!box) { RH.vue = 'postes'; rhRendre(); box = $('rhPoF'); }
+  box.innerHTML = '<div class="note"><b>' + (id ? 'Modifier le poste ' + esc(id) : 'Nouveau poste') + '</b><label>Titre (français)</label><input id="poT" value="' + esc(p.titre || '') + '"><label>Genre</label><select id="poG">' + rhOpts(d.genres, p.genre) + '</select>' +
+    '<label>Lieu (interne, jamais sur le site)</label><input id="poL" value="' + esc(p.lieu || '') + '"><label>Description (français)</label><textarea id="poD" maxlength="1500">' + esc(p.description || '') + '</textarea>' +
+    '<label>Exigences</label><textarea id="poE" maxlength="800">' + esc(p.exigences || '') + '</textarea>' +
+    '<details><summary class="mut">Textes en créole et en anglais (facultatif)</summary><p class="mut">Le créole est publié tel quel : faites-le relire avant.</p><label>Titre (créole)</label><input id="poTh" value="' + esc(p.titre_ht || '') + '"><label>Description (créole)</label><textarea id="poDh" maxlength="1500">' + esc(p.description_ht || '') + '</textarea>' +
+    '<label>Titre (anglais)</label><input id="poTe" value="' + esc(p.titre_en || '') + '"><label>Description (anglais)</label><textarea id="poDe" maxlength="1500">' + esc(p.description_en || '') + '</textarea></details>' +
+    '<label style="display:flex;gap:10px;align-items:center;color:var(--txt);font-size:16px;margin:8px 0"><input type="checkbox" id="poO" style="width:auto"' + (p.ouvert === 'oui' ? ' checked' : '') + '>Ouvert (visible sur le site)</label>' +
+    '<div><button onclick="rhPosteOk(\'' + esc(id) + '\')">Enregistrer</button> <button class="sec" onclick="$(\'rhPoF\').innerHTML=\'\'">Fermer</button></div></div>';
+  box.scrollIntoView();
+}
+function rhPosteOk(id) {
+  call('rhPoste', { id: id, titre: $('poT').value, genre: $('poG').value, lieu: $('poL').value, description: $('poD').value, exigences: $('poE').value, titre_ht: $('poTh').value, description_ht: $('poDh').value, titre_en: $('poTe').value, description_en: $('poDe').value, ouvert: $('poO').checked })
+    .then(function (d) { ongletRh(d, 'Poste enregistré.'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
 }
 function ongletArgent(data, msg) {
   var rendre = function (d) {
@@ -2491,6 +2773,7 @@ function ongletBordereaux() {
       '<div style="margin-top:8px"><button class="sec" onclick="T.bdu=$(\'bDu\').value;T.bau=$(\'bAu\').value;tableau(\'bordereaux\')">Afficher</button></div>';
     var tot = Object.keys(d.totaux).map(function (k) { return '<b>' + fmt(d.totaux[k]) + ' ' + esc(k) + '</b>'; }).join(' · ');
     h += '<div class="card">' + d.bordereaux.length + ' bordereau(x)' + (tot ? ' — total ' + tot : '') + '<div class="mut">Montants tels que la station les a écrits ; vérifiez avec la photo.</div></div>';
+    h += '<div id="depCtl"><p class="mut">Contrôle des dépôts…</p></div>';
     if (!d.bordereaux.length) h += '<p class="mut">Aucun bordereau pour ces dates.</p>';
     else h += '<table><tr><th>Dépôt</th><th>Station</th><th class="n">Montant</th><th></th></tr>' + d.bordereaux.map(function (b, i) {
       return '<tr><td>' + dfr(b.date).slice(0, 5) + '</td><td>' + esc(b.nom) + '<div class="mut">' + esc(b.beneficiaire) + (b.numero ? ' · n° ' + esc(b.numero) : '') + (b.note && b.note.indexOf(BD_GALERIE) !== 0 ? ' · ' + esc(b.note) : '') + '</div>' +
@@ -2498,7 +2781,7 @@ function ongletBordereaux() {
         '<td class="n">' + fmt(b.montant) + ' ' + esc(devA(b.devise)) + '</td><td class="n"><button class="sec" style="padding:6px 10px" onclick="phVoir(\'' + esc(b.id) + '\',' + i + ')">Voir</button></td></tr>' +
         '<tr><td colspan="4" id="phv' + i + '" style="border:0;padding:0"></td></tr>';
     }).join('') + '</table>';
-    view(h);
+    view(h); depCharger();
   }).catch(errTab);
 }
 
