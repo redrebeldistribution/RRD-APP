@@ -13,6 +13,11 @@
 var VT_DEV = 'HTD';   // propriétaire 28/11/2026 : dans la caisse, « HTD » au lieu de « dollars haïtiens »
 var VT = { envoi: false, gal: 0, mode: 'cash', db: null, liste: [], res: '', scan: false };
 var VT_TAILLES = [5, 10, 20];
+/* Build 84 (propriétaire 28/11/2026) : forfaits envoyés par le bureau (ex. 1,3 gal pour 100 HTD). Ils remplacent le bouton 20 ;
+ * le total est celui du forfait, jamais gallons × prix. Sans forfait reçu du bureau, les boutons restent 5, 10, 20. */
+function vtForfaits() { var f = vtInit().vente_forfaits; return Array.isArray(f) ? f.filter(function (x) { return Number(x.gallons) > 0 && Number(x.montant) > 0; }) : []; }
+function vtTailles() { return vtForfaits().length ? [5, 10] : VT_TAILLES; }
+function vtForfait(i) { var f = vtForfaits()[i]; if (!f) return; VT.gal = Number(f.gallons); VT.forfait = { gallons: Number(f.gallons), montant: Number(f.montant) }; ecranVente(); }
 var VT_STATIONS_APP = ['TST'];   // garde-fou côté téléphone : même si le serveur se trompe, l'écran ne s'ouvre que pour ces stations
 
 function vtInit() { return S.init || CFG.get('init', null) || {}; }
@@ -129,7 +134,7 @@ function vtRecuNo(l, date) {
   return String(stationCode() || '') + '-' + date.slice(8, 10) + date.slice(5, 7) + date.slice(2, 4) + '-' + vtPoste() + ('00' + n).slice(-3);
 }
 function vtCorps(r) {
-  return ['vente', { payload: { cid: r.cid, genre: r.genre, date: r.date, pris_ms: r.pris_ms, gallons: r.gallons, paiement: r.paiement, client: r.client, parent: r.parent, motif: r.motif, prix_vu: r.prix_vu || '', recu_no: r.recu_no || '', reservoir: r.reservoir || '', client_tel: r.client_tel || '', client_nom: r.client_nom || '' } }];
+  return ['vente', { payload: { cid: r.cid, genre: r.genre, date: r.date, pris_ms: r.pris_ms, gallons: r.gallons, paiement: r.paiement, client: r.client, parent: r.parent, motif: r.motif, prix_vu: r.prix_vu || '', recu_no: r.recu_no || '', reservoir: r.reservoir || '', client_tel: r.client_tel || '', client_nom: r.client_nom || '', forfait: r.forfait || '' } }];
 }
 function vtDuJour(l, date) {
   var v = l.filter(function (r) { return r.genre === 'vente' && r.date === date; });
@@ -156,7 +161,12 @@ function vtAvecListe(x) {   // appelé par accueil() : charge les ventes du tél
 }
 
 function vtTotalHtml() {   // total de la vente en cours et monnaie à rendre (cash)
-  var prix = vtPrix(), g = Number(VT.gal) || 0;
+  var prix = vtPrix(), g = Number(VT.gal) || 0, fo = VT.forfait;
+  if (fo && fo.gallons === g) {
+    var tf = fo.montant, hf = '<div class="okb" style="text-align:center"><div class="mut">Forfait ' + fmt(g) + ' gal</div><div style="font-size:34px;font-weight:800">' + fmt(tf) + ' <span style="font-size:16px">' + esc(VT_DEV) + '</span></div>';
+    if (VT.mode === 'cash') { var rf = Number(VT.recu) || 0; if (rf > 0) hf += rf >= tf ? '<div style="font-size:20px;margin-top:6px">Monnaie à rendre : <b>' + fmt(vtArr(rf - tf)) + '</b></div>' : '<div style="font-size:18px;margin-top:6px;color:var(--bad)">Il manque ' + fmt(vtArr(tf - rf)) + '</div>'; }
+    return hf + '</div>';
+  }
   if (!prix) return '<div class="wait">Prix pas encore reçu du bureau : le total n\'est pas montré. Touchez « Envoyer / actualiser » avec du signal.</div>';
   if (!(g > 0)) return '<p class="mut">Prix du bureau : ' + fmt(prix) + ' ' + esc(VT_DEV) + ' le gallon.</p>';
   var t = vtArr(g * prix), h = '<div class="okb" style="text-align:center"><div class="mut">' + fmt(g) + ' gal × ' + fmt(prix) + '</div><div style="font-size:34px;font-weight:800">' + fmt(t) + ' <span style="font-size:16px">' + esc(VT_DEV) + '</span></div>';
@@ -178,9 +188,13 @@ function ecranVente(msg) {
     if (msg) h += '<div class="okb">' + esc(msg) + '</div>';
     if (j.attente && !vtServeurPret()) h += '<div class="note">Essai : les ventes restent sur ce téléphone tant que le bureau n\'a pas ouvert la réception des ventes.</div>';
     else if (j.attente) h += '<div class="wait">⏳ ' + j.attente + ' en attente d\'envoi. Elles partiront toutes seules dès qu\'il y aura du signal.</div>';
-    h += '<label>Gallons</label><div class="ph3">' + VT_TAILLES.map(function (g) {
-      return '<button class="' + (VT.gal === g ? 'fait' : 'sec') + '" style="font-size:24px;font-weight:600" onclick="vtTaille(' + g + ')">' + g + '</button>';
-    }).join('') + '<button class="' + (VT.gal && VT_TAILLES.indexOf(VT.gal) < 0 ? 'fait' : 'sec') + '" onclick="vtAutre()">' + (VT.gal && VT_TAILLES.indexOf(VT.gal) < 0 ? fmt(VT.gal) : 'Autre') + '</button></div>';
+    var tl = vtTailles(), fos = vtForfaits(), estFo = !!(VT.forfait && VT.forfait.gallons === VT.gal);
+    h += '<label>Gallons</label><div class="ph3">' + tl.map(function (g) {
+      return '<button class="' + (VT.gal === g && !estFo ? 'fait' : 'sec') + '" style="font-size:24px;font-weight:600" onclick="vtTaille(' + g + ')">' + g + '</button>';
+    }).join('') + fos.map(function (f, i) {
+      var on = estFo && VT.forfait.gallons === Number(f.gallons) && VT.forfait.montant === Number(f.montant);
+      return '<button class="' + (on ? 'fait' : 'sec') + '" style="font-size:17px;font-weight:600;line-height:1.15" onclick="vtForfait(' + i + ')">' + fmt(Number(f.gallons)) + ' gal<br><span style="font-size:14px">' + fmt(Number(f.montant)) + ' ' + esc(VT_DEV) + '</span></button>';
+    }).join('') + '<button class="' + (VT.gal && !estFo && tl.indexOf(VT.gal) < 0 ? 'fait' : 'sec') + '" onclick="vtAutre()">' + (VT.gal && !estFo && tl.indexOf(VT.gal) < 0 ? fmt(VT.gal) : 'Autre') + '</button></div>';
     h += '<div id="vtAutreBox" class="hidden"><input id="vtAutreIn" type="number" inputmode="decimal" step="0.1" min="0" placeholder="ex. 7,5" oninput="vtAutreLu()"></div>';
     h += vtResHtml(l);
     h += '<label>Paiement</label><div class="ph3">' +
@@ -206,13 +220,13 @@ function ecranVente(msg) {
           (s ? '' : '<button class="sec" style="padding:8px 10px;font-size:14px" onclick="vtSignaler(\'' + esc(r.cid) + '\')">Signaler une erreur</button>') + '</div></div></div>';
       });
     }
-    view(h, '<button class="sec" onclick="VT.gal=0;VT.res=\'\';accueil()">🏠 Accueil</button><button id="vtOk" onclick="vtEnregistrer()"' + (VT.gal > 0 ? '' : ' disabled') + '>Enregistrer</button>', 'vente');
+    view(h, '<button class="sec" onclick="VT.gal=0;VT.forfait=null;VT.res=\'\';accueil()">🏠 Accueil</button><button id="vtOk" onclick="vtEnregistrer()"' + (VT.gal > 0 ? '' : ' disabled') + '>Enregistrer</button>', 'vente');
   });
 }
-function vtTaille(g) { VT.gal = g; ecranVente(); }
+function vtTaille(g) { VT.gal = g; VT.forfait = null; ecranVente(); }
 function vtMode(m) { VT.mode = m; ecranVente(); }
 function vtAutre() { var b = $('vtAutreBox'); if (b) { b.classList.remove('hidden'); var i = $('vtAutreIn'); if (i) i.focus(); } }
-function vtAutreLu() { var v = nb($('vtAutreIn').value); VT.gal = v > 0 ? v : 0; var b = $('vtOk'); if (b) b.disabled = !(VT.gal > 0); vtMajTotal(); }
+function vtAutreLu() { var v = nb($('vtAutreIn').value); VT.gal = v > 0 ? v : 0; VT.forfait = null; var b = $('vtOk'); if (b) b.disabled = !(VT.gal > 0); vtMajTotal(); }
 function vtEnregistrer() {
   var g = Number(VT.gal) || 0;
   if (!(g > 0)) return toast('Choisissez les gallons.');
@@ -230,14 +244,15 @@ function vtEnregistrer() {
     }
     if (!resNom && client) resNom = client;
   }
-  var prix = vtPrix(), total = prix ? vtArr(g * prix) : null, recu = VT.mode === 'cash' && total !== null && Number(VT.recu) >= total ? Number(VT.recu) : 0;
+  var fo = VT.forfait && VT.forfait.gallons === g ? VT.forfait : null;
+  var prix = fo ? 0 : vtPrix(), total = fo ? fo.montant : (prix ? vtArr(g * prix) : null), recu = VT.mode === 'cash' && total !== null && Number(VT.recu) >= total ? Number(VT.recu) : 0;
   var b = $('vtOk'); if (b) b.disabled = true;
   var ms = Date.now(), p = partiesHaiti(new Date(ms)), date = dateRapport();
   vtMiennes().then(function (l) { return l; }, function () { return []; }).then(function (l) {
     var r = { cid: vtCid(), genre: 'vente', station: stationCode(), date: date, pris_ms: ms, heure: p.hour + ':' + p.minute, gallons: g, paiement: VT.mode, client: client, statut: 'attente',
-      prix_vu: prix || '', montant_vu: total === null ? '' : total, recu_client: recu || '', monnaie: recu ? vtArr(recu - total) : '', recu_no: vtRecuNo(l, date), reservoir: res, client_tel: resTel, client_nom: resNom };
+      prix_vu: prix || '', montant_vu: total === null ? '' : total, recu_client: recu || '', monnaie: recu ? vtArr(recu - total) : '', recu_no: vtRecuNo(l, date), reservoir: res, client_tel: resTel, client_nom: resNom, forfait: fo ? fo.montant : '' };
     return vtGarder(r).then(function () {
-      VT.gal = 0; VT.mode = 'cash'; VT.client = ''; VT.recu = 0; VT.res = ''; VT.resTel = ''; VT.resNom = '';
+      VT.gal = 0; VT.forfait = null; VT.mode = 'cash'; VT.client = ''; VT.recu = 0; VT.res = ''; VT.resTel = ''; VT.resNom = '';
       vtEnvoyer(); vtEcranRecu(r.cid, true);
     });
   }).catch(function () { if (b) b.disabled = false; alerte('Impossible de garder la vente sur le téléphone (mémoire pleine ?). Réessayez.'); });
@@ -258,7 +273,7 @@ function vtRecuLignes(r) {
   var st = CFG.get('station', {}) || {}, m = vtMontant(r), d = r.date ? r.date.slice(8, 10) + '/' + r.date.slice(5, 7) + '/' + r.date.slice(0, 4) : '';
   var n = function (v) { return Number(v).toLocaleString('fr-FR', { maximumFractionDigits: 2 }).replace(/\s/g, ' '); };
   var l = ['RED REBEL DISTRIBUTION', 'Propane - ' + (st.nom || r.station || ''), 'Reçu n° ' + (r.recu_no || r.cid), d + ' ' + (r.heure || ''), '--------------------------------',
-    'Propane : ' + n(r.gallons) + ' gal' + (Number(r.prix_vu) > 0 ? ' x ' + n(r.prix_vu) : '')];
+    'Propane : ' + n(r.gallons) + ' gal' + (Number(r.forfait) > 0 ? ' (forfait)' : Number(r.prix_vu) > 0 ? ' x ' + n(r.prix_vu) : '')];
   if (r.reservoir) l.push('Réservoir : ' + r.reservoir);
   if (m !== null) l.push('TOTAL : ' + n(m) + ' ' + VT_DEV);
   if (r.paiement === 'credit') l.push('Paiement : à crédit - ' + (r.client || ''));
