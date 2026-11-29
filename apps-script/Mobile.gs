@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.47';
+var MOBILE_VERSION = 'm1.48';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -66,8 +66,33 @@ var JOURS_DIFFERE_MAX = 7;   // une station peut faire un rapport manquant jusqu
 
 var APPAREILS = {
   name: 'Appareils',
-  headers: ['code_activation', 'station', 'actif', 'appareil_id', 'jeton', 'modele', 'enregistre_le', 'dernier_contact', 'note', 'nom', 'push', 'msg_vu_le']
+  headers: ['code_activation', 'station', 'actif', 'appareil_id', 'jeton', 'modele', 'enregistre_le', 'dernier_contact', 'note', 'nom', 'push', 'msg_vu_le', 'fonctions']
 };
+
+/* m1.48 (propriétaire, 29/11/2026) : chaque code de station a ses propres fonctions, cochées par la direction dans « Téléphones »
+ * (colonne « fonctions » de l'onglet Appareils, ex. « vente,transferts »). Case vide = comme avant : tout, et la caisse
+ * seulement pour les stations de VENTE_PILOTE. Le serveur refuse ce qui n'est pas coché ; le téléphone le cache. */
+var FONCTIONS = ['rapport', 'vente', 'transferts', 'bordereaux', 'photos'];
+var FONCTIONS_REFUS = { rapport: 'Le rapport de fermeture n\'est pas ouvert', vente: 'La caisse (vente) n\'est pas ouverte', transferts: 'Les transferts ne sont pas ouverts', bordereaux: 'Le bordereau de dépôt n\'est pas ouvert', photos: 'Les photos ne sont pas ouvertes' };
+function fonctionsDe_(ligne, stCode) {
+  var brut = String(ligne && ligne.fonctions || '').trim();
+  if (!brut) return ['rapport', 'transferts', 'bordereaux', 'photos'].concat(VENTE_PILOTE.indexOf(String(stCode)) >= 0 ? ['vente'] : []);
+  var l = brut.toLowerCase().split(/[\s,;]+/);
+  return FONCTIONS.filter(function (f) { return l.indexOf(f) >= 0; });
+}
+function aFonction_(app, f) { return !app.role && !!app.station && (app.fonctions || []).indexOf(f) >= 0; }
+function exigerFonction_(app, f) {
+  if (!aFonction_(app, f)) throw new UserError((FONCTIONS_REFUS[f] || f) + ' pour ce téléphone. Demandez à la direction.', 'FONCTION');
+}
+/** Stations où au moins un code a la caisse (pilote d'avant + codes cochés « vente »). */
+function stationsVente_() {
+  var l = VENTE_PILOTE.slice();
+  lire_(APPAREILS).forEach(function (a) {
+    var st = String(a.station).trim().toUpperCase();
+    if (!roleAppareil_(st) && estVrai_(a.actif) && fonctionsDe_(a, st).indexOf('vente') >= 0 && l.indexOf(st) < 0) l.push(st);
+  });
+  return l;
+}
 
 function installerMobile() {
   var ss = ss_();
@@ -178,7 +203,7 @@ function enregistrerAppareil_(b) {
     journal_({ id: 'APP', nom: 'Appareil ' + code }, 'appareil+', role || st.code);
     if (role === 'camion') return { jeton: jeton, role: role, nom: cam.nom, camion: { code: cam.code, nom: cam.nom } };
     if (role) return { jeton: jeton, role: role, nom: String(ligne.nom || ligne.note || code) };
-    return { jeton: jeton, station: { code: st.code, nom: st.nom } };
+    return { jeton: jeton, station: { code: st.code, nom: st.nom }, fonctions: fonctionsDe_(ligne, st.code) };
   } finally { lock.releaseLock(); }
 }
 
@@ -195,7 +220,7 @@ function enregistrerFormation_(ligne, b, code) {
   var r = enregistrerPartage_(ligne, b, 'formation', code, MAX_APPAREILS_FORMATION);
   TST_DEPUIS_ = Date.now(); PropertiesService.getScriptProperties().setProperty('TST_DEPUIS', String(TST_DEPUIS_));   // m1.45 : on repart de zéro
   journal_({ id: 'APP', nom: 'Appareil ' + code }, 'formation-zero', maintenant_());
-  return { jeton: r.jeton, station: { code: st.code, nom: st.nom } };
+  return { jeton: r.jeton, station: { code: st.code, nom: st.nom }, fonctions: fonctionsDe_(ligne, st.code) };
 }
 function enregistrerPartage_(ligne, b, role, code, max) {
   max = max || MAX_APPAREILS_ROLE;
@@ -254,7 +279,7 @@ function appareil_(jeton) {
   var st = stations_().filter(function (s) { return String(s.code) === String(a.station).trim() && estVrai_(s.actif); })[0];
   if (!st) throw new UserError('Station inactive.', 'DESACTIVE');
   try { majCellule_(APPAREILS, a._ligne, 'dernier_contact', maintenant_()); } catch (e) { }
-  return { ligne: a, station: st, id: 'APP-' + String(a.code_activation), nom: 'Téléphone ' + st.code };
+  return { ligne: a, station: st, id: 'APP-' + String(a.code_activation), nom: 'Téléphone ' + st.code, fonctions: fonctionsDe_(a, st.code) };
 }
 
 /* ============================ Écran de départ ============================ */
@@ -288,7 +313,8 @@ function initMobile_(app) {
   };
   base.prerempli = prerempliPour(date, jour, base.periodes[0]);
   base.plafonds = plafonds_(tous);
-  base.vente_pilote = VENTE_PILOTE.indexOf(String(st.code)) >= 0 ? 1 : 0;   // le téléphone n'envoie ses ventes que si 1
+  base.fonctions = app.fonctions;   // m1.48 : ce que ce téléphone peut faire
+  base.vente_pilote = aFonction_(app, 'vente') ? 1 : 0;   // le téléphone n'envoie ses ventes que si 1
   if (base.vente_pilote) {   // m1.41 (propriétaire 27/11 : c'est une caisse) : le prix du bureau, pour montrer le total au client et rendre la monnaie
     var pv = prixPour(lire_(SHEETS.PRIX), String(st.code), date);
     base.vente_prix = pv && pv.prix > 0 ? { prix: pv.prix, depuis: pv.date } : null;
@@ -329,6 +355,7 @@ function dateValideMobile_(d) {
 
 function envoyerMobile_(app, p) {
   if (app.role) throw new UserError('Ce téléphone est celui de la direction : il ne fait pas de rapport de station.');
+  exigerFonction_(app, 'rapport');
   var st = app.station;
   var dv = dateValideMobile_(p.date);
   var date = dv.date;
@@ -628,6 +655,7 @@ function direction_(app, sous, p) {
     case 'appareils': exiger_(ctx, ['management']); return listeAppareils_();
     case 'ajouterAppareil': exiger_(ctx, ['management']); return ajouterAppareil_(ctx, p);
     case 'activerAppareil': exiger_(ctx, ['management']); return activerAppareil_(ctx, p);
+    case 'fonctionsAppareil': exiger_(ctx, ['management']); return fonctionsAppareil_(ctx, p);
     case 'libererAppareil': exiger_(ctx, ['management']); return libererAppareil_(ctx, p);
     case 'photosSuivi': exiger_(ctx, ['management', 'accounting']); return photosSuivi_(p);
     case 'photosListe': exiger_(ctx, ['management', 'accounting']); return photosListe_(p);
@@ -687,7 +715,8 @@ function listeAppareils_() {
         actif: estVrai_(a.actif), utilise: !!String(a.jeton || '').trim(), enregistre_le: String(a.enregistre_le || ''),
         partage: partage(a.station), nb: appListe_(a.appareil_id).length,
         max: grand(a.station) ? MAX_APPAREILS_FORMATION : MAX_APPAREILS_ROLE,
-        dernier_contact: String(a.dernier_contact || ''), nom: String(a.nom || ''), push: !!String(a.push || '').trim() };
+        dernier_contact: String(a.dernier_contact || ''), nom: String(a.nom || ''), push: !!String(a.push || '').trim(),
+        fonctions: roleAppareil_(a.station) ? null : fonctionsDe_(a, String(a.station).trim().toUpperCase()), fonctions_choisies: !!String(a.fonctions || '').trim() };
     })
   };
 }
@@ -703,8 +732,10 @@ function ajouterAppareil_(ctx, p) {
     var prefixe = station === 'DIRECTION' ? 'DIR' : station === 'COMPTA' ? 'CPT' : station.indexOf('CAM:') === 0 ? 'CM' + station.slice(4, 5) : station.replace(/^TR:/, ''), code;
     if (station === 'CAM:' + CAM_TEST && existants.indexOf(CAM_CODE_TEST) < 0) code = CAM_CODE_TEST;   // le code du camion de test, toujours le même
     else do { code = prefixe + '-' + (1000 + Math.floor(Math.random() * 9000)); } while (existants.indexOf(code) >= 0);
-    ajouter_(APPAREILS, { code_activation: code, station: station, actif: 'oui', note: 'créé par ' + ctx.nom + ' le ' + maintenant_(), nom: String(p.nom || '').trim().slice(0, 60) });
-    journal_(ctx, 'appareil-code', code + ' → ' + station);
+    var fn = roleAppareil_(station) ? '' : fonctionsTexte_(p.fonctions);   // m1.48 : fonctions cochées pour un code de station
+    var lg = ajouter_(APPAREILS, { code_activation: code, station: station, actif: 'oui', note: 'créé par ' + ctx.nom + ' le ' + maintenant_(), nom: String(p.nom || '').trim().slice(0, 60) });
+    if (fn) majColonne_(APPAREILS, lg, 'fonctions', fn);
+    journal_(ctx, 'appareil-code', code + ' → ' + station + (fn ? ' [' + fn + ']' : ''));
   } finally { lock.releaseLock(); }
   var l = listeAppareils_(); l.nouveau = code; return l;
 }
@@ -719,6 +750,25 @@ function libererAppareil_(ctx, p) {
   try { if (String(a.push || '')) majCellule_(APPAREILS, a._ligne, 'push', ''); } catch (e) { }
   majCellule_(APPAREILS, a._ligne, 'note', String(a.note || '') + ' | libéré le ' + maintenant_() + ' par ' + ctx.nom);
   journal_(ctx, 'appareil-libere', String(a.code_activation));
+  return listeAppareils_();
+}
+
+/** m1.48 : fonctions d'un code de station. Au moins une ; toutes cochées = « tout » (la caisse comprise). */
+function fonctionsTexte_(l) {
+  if (l === undefined || l === null || l === '') return '';
+  l = [].concat(l).map(function (x) { return String(x).trim().toLowerCase(); });
+  var f = FONCTIONS.filter(function (x) { return l.indexOf(x) >= 0; });
+  if (!f.length) throw new UserError('Cochez au moins une fonction pour ce téléphone.');
+  return f.join(',');
+}
+function fonctionsAppareil_(ctx, p) {
+  var a = lire_(APPAREILS).filter(function (x) { return String(x.code_activation) === String(p.code); })[0];
+  if (!a) throw new UserError('Code introuvable.');
+  if (roleAppareil_(a.station)) throw new UserError('Les fonctions se choisissent pour un code de station seulement.');
+  var fn = fonctionsTexte_(p.fonctions);
+  if (!fn) throw new UserError('Cochez au moins une fonction pour ce téléphone.');
+  majColonne_(APPAREILS, a._ligne, 'fonctions', fn);
+  journal_(ctx, 'appareil-fonctions', String(a.code_activation) + ' : ' + fn);
   return listeAppareils_();
 }
 
@@ -795,6 +845,7 @@ function phDossier_(st, date, prefixe, nomRacine) {
 /** Une photo envoyée par le téléphone d'une station. Le même « cid » renvoyé deux fois n'est enregistré qu'une fois. */
 function photoHoraire_(app, p) {
   if (app.role || !app.station) throw new UserError('Les photos se font depuis le téléphone de la station.', 'FORBIDDEN');
+  exigerFonction_(app, 'photos');
   var st = app.station, type = String(p.type || '').toUpperCase();
   if (PH_TYPES.indexOf(type) < 0 && PH_JAUGES.indexOf(type) < 0) throw new UserError('Type de photo inconnu.');
   var cid = String(p.cid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
@@ -938,6 +989,7 @@ function bdLire_(max) {
 }
 function bordereau_(app, p) {
   if (app.role || !app.station) throw new UserError('Les bordereaux se font depuis le téléphone de la station.', 'FORBIDDEN');
+  exigerFonction_(app, 'bordereaux');
   var st = app.station, cid = String(p.cid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
   if (!cid) throw new UserError('Bordereau sans identifiant.');
   var m = String(p.photo || '').match(/^data:image\/jpeg;base64,(.+)$/);
@@ -2363,7 +2415,7 @@ function resNoter_(res, tel, nom, st, date, app) {
 function venteMobile_(app, p) {
   if (app.role || !app.station) throw new UserError('Réservé au téléphone d\'une station.', 'FORBIDDEN');
   var st = app.station;
-  if (VENTE_PILOTE.indexOf(String(st.code)) < 0) throw new UserError('Les ventes ne sont pas encore ouvertes pour cette station.', 'FORBIDDEN');
+  if (!aFonction_(app, 'vente')) throw new UserError('La caisse (vente) n\'est pas ouverte pour ce téléphone. Demandez à la direction.', 'FORBIDDEN');
   var genre = String(p.genre || '');
   if (genre !== 'vente' && genre !== 'erreur') throw new UserError('Opération inconnue.');
   var cid = String(p.cid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
@@ -2462,7 +2514,7 @@ function ventesBureau_(p) {
     g.ventes.sort(function (a, b) { return a.heure < b.heure ? -1 : 1; });
     return g;
   });
-  return { du: du, au: au, aujourdhui: auj, station: st, devise: CURRENCY, stations: VENTE_PILOTE.map(function (c) { return { code: c, nom: noms[c] || c }; }), jours: jours,
+  return { du: du, au: au, aujourdhui: auj, station: st, devise: CURRENCY, stations: stationsVente_().map(function (c) { return { code: c, nom: noms[c] || c }; }), jours: jours,
     credit: Object.keys(credit).map(function (k) { var x = credit[k]; x.gallons = ar(x.gallons); x.montant = ar(x.montant); return x; }).sort(function (a, b) { return b.montant - a.montant; }) };
 }
 

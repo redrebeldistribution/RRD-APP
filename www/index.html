@@ -77,7 +77,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="vente.js?v=5"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.41.3';
+var VERSION_APP = '1.42.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -143,7 +143,7 @@ var CFG = {
 var NAT = (window.Capacitor && Capacitor.Plugins) || {};
 /* Version web (iPhone, ordinateur) : direction, comptabilité, et une station qui doit utiliser un iPhone pour un temps (propriétaire, 28/11/2026). */
 var WEB = !(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
-var CLES_SURES = ['jeton', 'role', 'nom', 'station', 'api', 'appareil', 'init', 'init_le', 'champs', 'noms'];
+var CLES_SURES = ['jeton', 'role', 'nom', 'station', 'api', 'appareil', 'init', 'init_le', 'champs', 'noms', 'fonctions'];
 function copieNative() {
   if (!NAT.Preferences) return;
   var o = {}; CLES_SURES.forEach(function (k) { var v = localStorage.getItem('rrd.' + k); if (v !== null) o[k] = v; });
@@ -340,6 +340,16 @@ function prendrePhoto(inputId, suite, source) {   // source 'PHOTOS' = galerie d
 }
 function majNet(t) { var n = $('net'); if (n) n.textContent = t; }
 function stationCode() { return (CFG.get('station', {}) || {}).code; }
+/* m1.48 (propriétaire, 29/11/2026) : chaque code de station a ses fonctions, cochées par la direction (rapport, vente, transferts, bordereaux, photos).
+ * Sans liste reçue du serveur (ancien code) : comme avant, tout sauf la caisse (la caisse suit alors la liste de vente.js). Le serveur refuse aussi le reste. */
+function fonctionsTel() { var i = S.init || CFG.get('init', null) || {}, l = Array.isArray(i.fonctions) ? i.fonctions : CFG.get('fonctions', null); return Array.isArray(l) ? l : null; }
+function fonc(f) { if (CFG.get('role', '') || !CFG.get('jeton', '')) return false; var l = fonctionsTel(); return l ? l.indexOf(f) >= 0 : f !== 'vente'; }
+function transfertsSeuls() { var l = fonctionsTel(); return !CFG.get('role', '') && !!l && l.length === 1 && l[0] === 'transferts'; }
+function sectMaj() {   // onglets du haut d'un téléphone de station
+  var a = $('sect').firstChild, st = !!CFG.get('jeton', '') && !CFG.get('role', ''); if (!a) return;   // direction et autres : onglets habituels
+  a.textContent = !st || fonc('rapport') ? '📋 Rapports' : '🏠 Accueil';
+  a.nextSibling.style.display = !st || fonc('transferts') ? '' : 'none';
+}
 
 function view(html, barHtml, ecran) {
   var avant = S.ecran, memeEcran = !!ecran && ecran === avant;
@@ -349,7 +359,8 @@ function view(html, barHtml, ecran) {
   $('app').innerHTML = html;
   $('sect').classList.toggle('hidden', !CFG.get('jeton', '') || CFG.get('role', '') === 'camion');
   var sp = $('sPhotos'), surPhotos = S.ecran.indexOf('photo') === 0;   // onglet Photos : seulement pour le téléphone d'une station
-  sp.classList.toggle('hidden', !CFG.get('jeton', '') || !!CFG.get('role', '')); sp.classList.toggle('on', surPhotos); $('sect').firstChild.classList.toggle('on', !surPhotos);
+  sp.classList.toggle('hidden', !CFG.get('jeton', '') || !!CFG.get('role', '') || !(fonc('photos') || fonc('bordereaux'))); sp.classList.toggle('on', surPhotos); $('sect').firstChild.classList.toggle('on', !surPhotos);
+  sp.textContent = fonc('photos') ? '📷 Photos' : '🧾 Bordereau'; sectMaj();
   bandeauMaj();
   if (barHtml) { $('barIn').innerHTML = barHtml; $('bar').classList.remove('hidden'); } else $('bar').classList.add('hidden');
   if (!memeEcran) window.scrollTo(0, 0);   // même écran rafraîchi : on reste où l'on est
@@ -373,7 +384,8 @@ function enregistrer() {
   api('enregistrer', { web: WEB, code: code, appareil_id: ids.join('|'), modele: navigator.userAgent.slice(0, 80) }).then(function (d) {
     CFG.set('jeton', d.jeton);
     if (d.role) { CFG.set('role', d.role); CFG.set('nom', d.nom); if (d.role === 'transferts') return location.replace('transfert.html'); if (d.role === 'camion') { CFG.set('camion', d.camion || {}); CFG.del('camInit'); return demarrerCamion(); } return demarrerDirection(); }
-    CFG.set('role', ''); CFG.set('station', d.station);
+    CFG.set('role', ''); CFG.set('station', d.station); CFG.set('fonctions', Array.isArray(d.fonctions) ? d.fonctions : null);
+    if (transfertsSeuls()) return location.replace('transfert.html');   // m1.48 : code « transferts seulement »
     accueil();
     synchroniser();
     phEnvoyer(); ntDemarrer();   // rappels, messages et notifications dès l'activation (sans attendre de rouvrir l'application)
@@ -424,16 +436,19 @@ function accueil() {
         '<button style="margin-top:8px" onclick="refaire(\'' + esc(r.ref) + '\')">Refaire ce rapport</button> <button class="sec" style="margin-top:8px" onclick="vuRejet(\'' + esc(r.ref) + '\')">J\'ai compris</button></div>';
     });
     rejetes.forEach(function (r) { h += '<div class="err">❌ Rapport ' + esc(r.ref) + ' (' + dfr(r.date) + ') refusé par le serveur :\n' + esc(r.erreur || '') + '\n<button class="sec" style="margin-top:8px" onclick="vuRejet(\'' + esc(r.ref) + '\')">J\'ai compris</button></div>'; });
-    if (j.periodes.length) {
+    if (!fonc('rapport')) { }   // m1.48 : pas de rapport sur ce téléphone
+    else if (j.periodes.length) {
       h += '<button class="bigbtn" onclick="nouveau()">📋 Faire le rapport de fermeture</button>';
       if (j.envoyes.length) h += '<p class="mut center">Le rapport de l\'équipe du matin est déjà fait. Ce rapport sera celui de l\'équipe du soir.</p>';
     } else h += '<div class="okb">✅ Les rapports d\'aujourd\'hui sont faits.</div>';
-    var bda = ((S.init && S.init.bordereaux_attendus) || []);   // m1.47 : dépôts écrits dans un rapport, sans photo de bordereau (pas de montant ici)
+    var bda = fonc('bordereaux') ? ((S.init && S.init.bordereaux_attendus) || []) : [];   // m1.47 : dépôts écrits dans un rapport, sans photo de bordereau (pas de montant ici)
     if (bda.length) h += '<div class="wait">🧾 Bordereau de dépôt à envoyer : ' + bda.map(function (x) { return 'rapport du ' + dfr(x.date).slice(0, 5) + (x.periode ? ' (' + esc(libPer(x.periode)) + ')' : ''); }).join(', ') + '.<br><button style="margin-top:8px" onclick="ecranPhotos();phActualiser();setTimeout(function(){phPrendre(\'BORDEREAU\')},300)">🧾 Envoyer le bordereau</button></div>';
-    h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranPhotos();phActualiser()">📷 Photos de l\'heure</button>';
+    if (fonc('photos')) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranPhotos();phActualiser()">📷 Photos de l\'heure</button>';
+    else if (fonc('bordereaux')) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranPhotos();phActualiser()">🧾 Bordereau de dépôt</button>';
+    if (fonc('transferts')) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="location.href=\'transfert.html\'">💸 Transferts</button>';
     if (chPossible()) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranChat()">💬 Chat<span class="chBadge">' + chBadgeTxt() + '</span></button>';
-    h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranManquants()">📅 Rapport manquant (jours passés)</button>';
-    var recents = liste.slice().sort(function (a, b) { return a.cree_le < b.cree_le ? 1 : -1; }).slice(0, 10);
+    if (fonc('rapport')) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranManquants()">📅 Rapport manquant (jours passés)</button>';
+    var recents = fonc('rapport') ? liste.slice().sort(function (a, b) { return a.cree_le < b.cree_le ? 1 : -1; }).slice(0, 10) : [];
     if (recents.length) {
       h += '<h2>Derniers rapports de ce téléphone</h2>';
       recents.forEach(function (r) {
@@ -745,6 +760,10 @@ function synchroniser(manuel) {
   api('init').then(function (d) {
     S.en_ligne = true; S.init = d; CFG.set('init', d); CFG.set('init_le', maintenant()); CFG.set('champs', d.champs); CFG.set('noms', d.noms_connus || []);
     if (d.station) CFG.set('station', d.station);
+    var avant = JSON.stringify(CFG.get('fonctions', null));
+    if (Array.isArray(d.fonctions)) CFG.set('fonctions', d.fonctions);
+    if (transfertsSeuls()) { arret = true; return location.replace('transfert.html'); }
+    if (avant !== JSON.stringify(CFG.get('fonctions', null)) && S.ecran === 'accueil') setTimeout(accueil, 50);   // la direction a changé les fonctions
   }).catch(function (e) {
     S.en_ligne = !e.reseau;
     if (e.code === 'NON_ENREGISTRE' || e.code === 'DESACTIVE') { arret = true; CFG.set('jeton', ''); ecranEnregistrer(e.erreur); }
@@ -833,29 +852,31 @@ function ecranPhotos(msg) {
     });
     var att = l.filter(function (r) { return r.statut === 'attente'; }).length;
     var vues = (srv && srv.heures_vues) || PH_VUES, comptees = (srv && srv.heures) || PH_HEURES, dansPlage = vues.indexOf(now.heure) >= 0;
-    var h = '<h1>Photos de l\'heure</h1><div class="sub">' + esc(st.nom || '') + ' · ' + (dansPlage ? 'heure en cours : ' + now.heure + ' h – ' + (now.heure + 1) + ' h' : 'les photos se font chaque heure, de 5 h à 20 h') + '</div>';
+    var fp = fonc('photos'), fb = fonc('bordereaux');   // m1.48 : ce téléphone peut n'avoir que l'un des deux
+    var h = !fp ? '<h1>Bordereau de dépôt</h1><div class="sub">' + esc(st.nom || '') + '</div>' : '<h1>Photos de l\'heure</h1><div class="sub">' + esc(st.nom || '') + ' · ' + (dansPlage ? 'heure en cours : ' + now.heure + ' h – ' + (now.heure + 1) + ' h' : 'les photos se font chaque heure, de 5 h à 20 h') + '</div>';
     if (msg) h += '<div class="okb">' + esc(msg) + '</div>';
     if (att) h += '<div class="wait">⏳ ' + att + ' photo(s) en attente d\'envoi. Elles partiront toutes seules dès qu\'il y aura du signal.</div>';
     l.filter(function (r) { return r.statut === 'rejete' && !r.vu; }).forEach(function (r) {
       h += '<div class="err">❌ Photo de ' + r.heure + ' h (' + esc(PH_NOMS[r.type] || r.type) + ') refusée :\n' + esc(r.erreur || '') + '\n<button class="sec" style="margin-top:8px" onclick="phVu(\'' + esc(r.cid) + '\')">J\'ai compris</button></div>';
     });
-    h += '<div class="ph3">' + PH_TYPES.map(function (t) {
+    if (!fp && !fb) h += '<div class="note">Les photos ne sont pas ouvertes pour ce téléphone.</div>';
+    if (fp) h += '<div class="ph3">' + PH_TYPES.map(function (t) {
       var e = (etat[now.heure] || {})[t[0]], facult = types.indexOf(t[0]) < 0;
       return '<button class="' + (e === 'ok' ? 'fait' : e === 'att' ? 'att' : '') + '" onclick="phPrendre(\'' + t[0] + '\')">' + t[1] + '<br><b>' + t[2] + '</b><br><span style="font-size:12px">' +
         (e === 'ok' ? '✓ reçue' : e === 'att' ? '⏳ en attente' : facult ? 'facultative' : 'à prendre') + '</span></button>';
     }).join('') + '</div>';
-    h += '<p class="mut">' + PH_TYPES.map(function (t) { return '<b>' + t[2] + '</b> : ' + t[3]; }).join(' · ') + '. Touchez un bouton, prenez la photo, c\'est tout.</p>';
+    if (fp) h += '<p class="mut">' + PH_TYPES.map(function (t) { return '<b>' + t[2] + '</b> : ' + t[3]; }).join(' · ') + '. Touchez un bouton, prenez la photo, c\'est tout.</p>';
     var toutJour = function (type) { var x = ''; Object.keys(etat).forEach(function (hh) { var e = etat[hh][type]; if (e === 'ok') x = 'ok'; else if (e === 'att' && x !== 'ok') x = 'att'; }); return x; };
-    h += '<h2>Manomètre</h2><div class="ph3">' + [['JAUGE_OUV', '🌅', 'Ouverture'], ['JAUGE_FER', '🌇', 'Fermeture']].map(function (t) {
+    if (fp) h += '<h2>Manomètre</h2><div class="ph3">' + [['JAUGE_OUV', '🌅', 'Ouverture'], ['JAUGE_FER', '🌇', 'Fermeture']].map(function (t) {
       var e = toutJour(t[0]);
       return '<button class="' + (e === 'ok' ? 'fait' : e === 'att' ? 'att' : '') + '" onclick="phPrendre(\'' + t[0] + '\')">' + t[1] + '<br><b>' + t[2] + '</b><br><span style="font-size:12px">' +
         (e === 'ok' ? '✓ reçue' : e === 'att' ? '⏳ en attente' : 'à prendre') + '</span></button>';
     }).join('') + '</div>';
     var bds = l.filter(function (r) { return r.genre === 'bordereau' && r.date === now.date && r.statut !== 'rejete'; });
-    h += '<h2>Bordereau de dépôt</h2><button style="width:100%" onclick="phPrendre(\'BORDEREAU\')">📷 Prendre le bordereau en photo</button>' +
+    if (fb) h += (fp ? '<h2>Bordereau de dépôt</h2>' : '') + '<button style="width:100%" onclick="phPrendre(\'BORDEREAU\')">📷 Prendre le bordereau en photo</button>' +
       '<p class="mut center" style="margin:10px 0 0">Photo déjà dans le téléphone ? <a href="#" onclick="phPrendre(\'BORDEREAU\',\'PHOTOS\');return false">Choisir dans la galerie</a> (une explication sera demandée)</p>';
-    if (bds.length) h += '<div class="note">' + bds.map(function (r) { return (r.statut === 'envoye' ? '✓ ' : '⏳ ') + fmt(Number(r.montant)) + ' ' + esc(devA(r.devise)) + ' — ' + esc(r.beneficiaire) + (r.galerie ? ' · galerie' : '') + (r.statut === 'envoye' ? ' (reçu par le bureau)' : ' (en attente de signal)'); }).join('<br>') + '</div>';
-    h += '<h2>Aujourd\'hui</h2><table><tr><th>Heure</th>' + PH_TYPES.map(function (t) { return '<th class="center">' + t[2] + '</th>'; }).join('') + '</tr>' + vues.map(function (hh) {
+    if (fb && bds.length) h += '<div class="note">' + bds.map(function (r) { return (r.statut === 'envoye' ? '✓ ' : '⏳ ') + fmt(Number(r.montant)) + ' ' + esc(devA(r.devise)) + ' — ' + esc(r.beneficiaire) + (r.galerie ? ' · galerie' : '') + (r.statut === 'envoye' ? ' (reçu par le bureau)' : ' (en attente de signal)'); }).join('<br>') + '</div>';
+    if (fp) h += '<h2>Aujourd\'hui</h2><table><tr><th>Heure</th>' + PH_TYPES.map(function (t) { return '<th class="center">' + t[2] + '</th>'; }).join('') + '</tr>' + vues.map(function (hh) {
       var e = etat[hh] || {}, passee = now.heure > hh && comptees.indexOf(hh) >= 0;
       return '<tr' + (hh === now.heure ? ' style="font-weight:700"' : '') + '><td>' + hh + ' h</td>' + PH_TYPES.map(function (t) {
         var x = e[t[0]], req = types.indexOf(t[0]) >= 0;
@@ -1540,17 +1561,18 @@ function ntPlanifier() {
       return photos.some(function (r) { return r.date === date && (h === null || r.heure === h) && r.type === type && r.statut !== 'rejete'; }) ||
         (!!srv && date === jh.date && Object.keys(srv.faits).some(function (k) { return (h === null || Number(k) === h) && srv.faits[k].indexOf(type) >= 0; }));
     };
+    var nfP = fonc('photos'), nfR = fonc('rapport');   // m1.48 : pas de rappel pour une fonction fermée sur ce téléphone
     for (var d = 0; d < 3 && !camion; d++) {
       var date = jourPlus(jh.date, d);
-      if (suivie) PH_HEURES.forEach(function (h) {
+      if (suivie && nfP) PH_HEURES.forEach(function (h) {
         if (types.every(function (t) { return fait(date, h, t); })) return;
         plan.push({ id: 10000 + d * 100 + h, at: quandHaiti(date, h, 20), title: 'Photos de ' + h + ' h', body: 'Les photos de ' + h + ' h ne sont pas encore toutes prises.' });
       });
-      if (!fait(date, null, 'JAUGE_OUV')) plan.push({ id: 20000 + d * 10 + 1, at: quandHaiti(date, 7, 30), title: 'Manomètre', body: 'La photo du manomètre d\'ouverture n\'est pas encore prise.' });
-      if (!fait(date, null, 'JAUGE_FER')) plan.push({ id: 20000 + d * 10 + 2, at: quandHaiti(date, 17, 35), title: 'Manomètre', body: 'La photo du manomètre de fermeture n\'est pas encore prise.' });
+      if (nfP && !fait(date, null, 'JAUGE_OUV')) plan.push({ id: 20000 + d * 10 + 1, at: quandHaiti(date, 7, 30), title: 'Manomètre', body: 'La photo du manomètre d\'ouverture n\'est pas encore prise.' });
+      if (nfP && !fait(date, null, 'JAUGE_FER')) plan.push({ id: 20000 + d * 10 + 2, at: quandHaiti(date, 17, 35), title: 'Manomètre', body: 'La photo du manomètre de fermeture n\'est pas encore prise.' });
       var deja = rapports.some(function (r) { return r.date === date && (r.statut === 'envoye' || r.statut === 'attente'); }) ||
         (!!S.init && S.init.date === date && (S.init.envoyes || []).length > 0);   // aussi un rapport envoyé par un autre téléphone de la station
-      if (!deja)
+      if (!deja && nfR)
         plan.push({ id: 30000 + d, at: quandHaiti(date, 18, 30), title: 'Rapport de fermeture', body: 'Le rapport de fermeture du jour n\'est pas encore envoyé.' });
     }
     var vus = CFG.get('msgVus', []), nouveauVu = false;
@@ -2886,7 +2908,8 @@ function ongletAppareils(data) {
   var rendre = function (a) {
     var h = entete();
     if (a.nouveau) h += '<div class="okb">Nouveau code : <b style="font-size:20px">' + esc(a.nouveau) + '</b><br>Donnez-le à la personne qui enregistre le téléphone. Un code de station ne marche que sur un seul téléphone ; un code Direction ou Comptabilité peut servir sur 5 appareils.</div>';
-    h += '<h2>Nouveau code de téléphone</h2><label>Pour</label><select id="apSt">' + optStations('', false, '<option value="DIRECTION">Direction (tableau de bord)</option><option value="COMPTA">Comptabilité (tableau de bord)</option>' + (a.transferts || []).map(function (t) { return '<option value="' + esc(t.code) + '">' + esc(t.nom) + '</option>'; }).join('') + (a.camions || []).map(function (c) { return '<option value="' + esc(c.code) + '">🚚 ' + esc(c.nom) + '</option>'; }).join('')) + '</select>' +
+    h += '<h2>Nouveau code de téléphone</h2><label>Pour</label><select id="apSt" onchange="apFnVoir()">' + optStations('', false, '<option value="DIRECTION">Direction (tableau de bord)</option><option value="COMPTA">Comptabilité (tableau de bord)</option>' + (a.transferts || []).map(function (t) { return '<option value="' + esc(t.code) + '">' + esc(t.nom) + '</option>'; }).join('') + (a.camions || []).map(function (c) { return '<option value="' + esc(c.code) + '">🚚 ' + esc(c.nom) + '</option>'; }).join('')) + '</select>' +
+      '<div id="apFnBloc"><label>Ce que ce téléphone peut faire</label>' + fnCases('apFn', FN_DEFAUT) + '</div>' +
       '<label>Nom (facultatif, ex. « Téléphone Esansyel » ou « Elisana »)</label><input id="apNom" autocomplete="off">' +
       '<div style="margin-top:10px"><button id="bAp" onclick="nouveauCode()">Créer un code</button></div>' +
       (WEB ? '' : '<div style="margin-top:10px"><button class="sec" onclick="ecranTestTel()">🧪 Tester ce téléphone (GPS, lecture de code, empreinte, Bluetooth)</button></div>') + '<h2>Téléphones</h2>';
@@ -2894,19 +2917,41 @@ function ongletAppareils(data) {
     a.appareils.slice().reverse().forEach(function (x) {
       h += '<div class="card" style="' + (x.actif ? '' : 'opacity:.55') + '"><div class="row"><div><b>' + esc(x.station_nom) + '</b>' + (x.nom ? ' · ' + esc(x.nom) : '') +
         '<div class="mut">Code ' + esc(x.code) + ' · ' + (x.utilise ? 'enregistré le ' + esc(x.enregistre_le) : 'pas encore utilisé') + (x.partage && x.utilise ? ' · ' + x.nb + ' appareil(s) sur ' + x.max : '') + (x.dernier_contact ? ' · vu le ' + esc(x.dernier_contact) : '') + (x.push ? ' · 🔔 notifications actives' : '') + '</div>' +
+        (x.fonctions ? '<div class="mut">Fonctions : <b>' + esc(fnTexte(x.fonctions)) + '</b>' + (x.fonctions_choisies ? '' : ' (comme avant)') + ' · <a href="#" onclick="fnOuvrir(\'' + esc(x.code) + '\');return false">changer</a></div>' +
+          '<div id="fe_' + esc(x.code) + '" class="hidden" style="margin:6px 0">' + fnCases('fc_' + esc(x.code), x.fonctions) + '<button style="margin-top:6px" onclick="fnEnregistrer(\'' + esc(x.code) + '\')">Enregistrer les fonctions</button></div>' : '') +
         '<div>' + (x.actif ? '<span class="badge b-ok">actif</span>' : '<span class="badge b-bad">désactivé</span>') + '</div></div>' +
         '<div style="display:flex;flex-direction:column;gap:6px;flex:none">' +
         '<button class="' + (x.actif ? 'danger' : 'sec') + '" onclick="basculer(\'' + esc(x.code) + '\',' + (!x.actif) + ')">' + (x.actif ? 'Désactiver' : 'Réactiver') + '</button>' +
         (x.utilise ? '<button class="sec" onclick="liberer(\'' + esc(x.code) + '\')">Libérer le code</button>' : '') + '</div></div></div>';
     });
-    view(h);
+    view(h); apFnVoir();
   };
   if (data) return rendre(data);
   call('appareils').then(rendre).catch(errTab);
 }
+/* m1.48 (propriétaire, 29/11/2026) : fonctions de chaque code de station (un mélange, ou tout). */
+var FN_LIB = [['rapport', '📋 Rapport de fermeture'], ['vente', '🧾 Caisse (vente)'], ['transferts', '💸 Transferts'], ['bordereaux', '🏦 Bordereaux de dépôt'], ['photos', '📷 Photos (heure et manomètre)']];
+var FN_DEFAUT = ['rapport', 'transferts', 'bordereaux', 'photos'];
+function fnCases(id, sel) {
+  return '<div id="' + id + '">' + FN_LIB.map(function (f) {
+    return '<label style="display:flex;gap:10px;align-items:center;margin:6px 0;font-weight:400;color:inherit"><input type="checkbox" value="' + f[0] + '"' + (sel.indexOf(f[0]) >= 0 ? ' checked' : '') + ' style="width:22px;height:22px;margin:0;flex:none">' + f[1] + '</label>';
+  }).join('') + '<a href="#" onclick="fnTout(\'' + id + '\');return false">Tout cocher</a></div>';
+}
+function fnLire(id) { return [].slice.call(document.querySelectorAll('#' + id + ' input:checked')).map(function (x) { return x.value; }); }
+function fnTout(id) { [].slice.call(document.querySelectorAll('#' + id + ' input')).forEach(function (x) { x.checked = true; }); }
+function fnTexte(l) { return l.length === FN_LIB.length ? 'tout' : FN_LIB.filter(function (f) { return l.indexOf(f[0]) >= 0; }).map(function (f) { return f[1].replace(/^\S+\s/, ''); }).join(', '); }
+function apEstStation(v) { return !!v && !/^(DIRECTION|COMPTA|TR:|CAM:)/.test(String(v)); }
+function apFnVoir() { var b = $('apFnBloc'), s = $('apSt'); if (b && s) b.classList.toggle('hidden', !apEstStation(s.value)); }
+function fnOuvrir(code) { var e = $('fe_' + code); if (e) e.classList.toggle('hidden'); }
+function fnEnregistrer(code) {
+  var l = fnLire('fc_' + code); if (!l.length) return alerte('Cochez au moins une fonction.');
+  call('fonctionsAppareil', { code: code, fonctions: l }).then(function (d) { ongletAppareils(d); alerte('Code ' + code + ' : ' + fnTexte(l) + '. Le téléphone le prend à sa prochaine actualisation.'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
 function nouveauCode() {
+  var st = $('apSt').value, fn = apEstStation(st) ? fnLire('apFn') : undefined;
+  if (fn && !fn.length) return alerte('Cochez au moins une fonction pour ce téléphone.');
   $('bAp').disabled = true;
-  call('ajouterAppareil', { station: $('apSt').value, nom: $('apNom').value }).then(ongletAppareils).catch(function (e) { $('bAp').disabled = false; alerte(e.erreur || 'Pas de connexion.'); });
+  call('ajouterAppareil', { station: st, nom: $('apNom').value, fonctions: fn }).then(ongletAppareils).catch(function (e) { $('bAp').disabled = false; alerte(e.erreur || 'Pas de connexion.'); });
 }
 function liberer(code) {
   if (!confirm('Libérer le code ' + code + ' ?\n\nLe téléphone qui l\'utilise sera déconnecté (ses rapports pas encore envoyés resteront bloqués dessus). Le code pourra ensuite être entré une fois sur n\'importe quel téléphone.')) return;
@@ -3163,6 +3208,10 @@ restaurer().then(function () {
   }
   else if (CFG.get('role', '') === 'camion') demarrerCamion();
   else if (CFG.get('role', '')) demarrerDirection();
+  else if (transfertsSeuls()) {   // m1.48 : code de station « transferts seulement » (comme un agent de transfert)
+    if (/[?&]code=1/.test(location.search)) { view('<p class="center mut" style="margin-top:40px">…</p>'); changerCode(function () { location.replace('transfert.html'); }); }
+    else location.replace('transfert.html');
+  }
   else phMigrer().then(function () { if (/[?&]photos=1/.test(location.search)) { ecranPhotos(); phActualiser(); } else { accueil(); phEnvoyer(); } synchroniser(); ntDemarrer(); });
 });
 </script>

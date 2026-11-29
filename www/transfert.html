@@ -172,8 +172,13 @@ function demarrerHorsLigne() {
   go(agentTabs()[0][0]);
   return true;
 }
-if (lireCfg('jeton') && !lireCfg('role')) $('sPhotos').style.display = '';   // téléphone d'une station : onglet Photos
-if (lireCfg('role') === 'transferts') {   // agent de transfert sans station : un seul onglet
+/* m1.48 (propriétaire, 29/11/2026) : fonctions du code de la station, cochées par la direction (rien reçu = comme avant). */
+var FONCT = lireCfg('role') ? null : (Array.isArray(lireCfg('fonctions')) ? lireCfg('fonctions') : null);
+function foncT(f) { return !FONCT || FONCT.indexOf(f) >= 0; }
+if (lireCfg('jeton') && !lireCfg('role') && !foncT('transferts')) location.replace('index.html');   // transferts pas ouverts pour ce téléphone
+if (lireCfg('jeton') && !lireCfg('role') && (foncT('photos') || foncT('bordereaux'))) { $('sPhotos').style.display = ''; if (!foncT('photos')) $('sPhotos').textContent = '🧾 Bordereau'; }   // téléphone d'une station : onglet Photos
+if (FONCT && FONCT.indexOf('rapport') < 0) $('sect').firstChild.textContent = '🏠 Accueil';
+if (lireCfg('role') === 'transferts' || (FONCT && FONCT.length === 1 && FONCT[0] === 'transferts')) {   // agent de transfert sans station, ou code « transferts seulement » : un seul onglet
   $('sect').innerHTML = '<a class="on" href="transfert.html">💸 Transferts</a>';
   document.querySelector('main').insertAdjacentHTML('beforeend', '<div class="muted" style="text-align:center;margin:0 0 24px"><a href="index.html?code=1">Changer de code</a></div>');
 }

@@ -23,6 +23,8 @@ var VT_STATIONS_APP = ['TST'];   // garde-fou côté téléphone : même si le s
 function vtInit() { return S.init || CFG.get('init', null) || {}; }
 function venteOn() {
   if (CFG.get('role', '') || !CFG.get('jeton', '')) return false;
+  var l = fonctionsTel();   // m1.48 : la direction coche « Caisse » pour ce code ; sinon (ancien code) la liste ci-dessus
+  if (l) return l.indexOf('vente') >= 0;
   return VT_STATIONS_APP.indexOf(String(stationCode() || '')) >= 0;
 }
 function vtServeurPret() { return !!vtInit().vente_pilote; }
