@@ -186,7 +186,7 @@ function enregistrerAppareil_(b) {
     if (role === 'camion') {
       var cam = camDe_(ligne.station);
       if (!cam) throw new UserError('Le camion de ce code n\'existe pas ou est inactif.', 'CODE');
-      if (b.web) throw new UserError('La version web est réservée à la direction et à la comptabilité. Pour un camion, installez l\'application Android.', 'CODE');
+      // m1.49 (propriétaire, 29/11/2026) : les codes camion s'ouvrent aussi dans la version web (téléphone + un navigateur).
       if (cam.code === CAM_TEST) { var rp = enregistrerPartage_(ligne, b, 'camion', code, MAX_APPAREILS_FORMATION); return { jeton: rp.jeton, role: 'camion', nom: cam.nom, camion: { code: cam.code, nom: cam.nom } }; }
     }
     if (String(ligne.station).trim().toUpperCase() === STATION_FORMATION) return enregistrerFormation_(ligne, b, code);
@@ -197,7 +197,7 @@ function enregistrerAppareil_(b) {
     if (!role && !st) throw new UserError('La station de ce code n\'existe pas ou est inactive.', 'CODE');
     /* m1.49 (propriétaire, 29/11/2026) : un code de station s'ouvre sur son téléphone ET dans un navigateur (version web), avec le même jeton.
        Un seul téléphone et un seul navigateur par code ; « Libérer » dans Téléphones les déconnecte tous les deux. */
-    if (!role && dejaJ && (!memeTel || apps.length > 1)) {
+    if ((!role || role === 'camion') && dejaJ && (!memeTel || apps.length > 1)) {
       if (!memeTel) {
         var mods = String(ligne.modele || '').split(' || ');
         var estWebM = function (m) { m = String(m || '').trim(); return /^WEB /.test(m) || (!!m && m.indexOf('; wv)') < 0); };
@@ -205,7 +205,8 @@ function enregistrerAppareil_(b) {
         if (b.web && dejaWeb) throw new UserError('Ce code est déjà ouvert dans un autre navigateur. Demandez à la direction de le libérer, ou utilisez le même navigateur.', 'CODE_UTILISE');
         if (!b.web && dejaTel) throw new UserError('Ce code a déjà été utilisé sur un autre téléphone. Demandez un nouveau code à la direction.', 'CODE_UTILISE');
       }
-      enregistrerPartage_(ligne, { appareil_id: b.appareil_id, modele: (b.web ? 'WEB ' : '') + String(b.modele || '') }, 'station', code, MAX_APPAREILS_STATION);
+      enregistrerPartage_(ligne, { appareil_id: b.appareil_id, modele: (b.web ? 'WEB ' : '') + String(b.modele || '') }, role || 'station', code, MAX_APPAREILS_STATION);
+      if (role === 'camion') return { jeton: dejaJ, role: role, nom: cam.nom, camion: { code: cam.code, nom: cam.nom } };
       return { jeton: dejaJ, station: { code: st.code, nom: st.nom }, fonctions: fonctionsDe_(ligne, st.code) };
     }
     if (dejaJ && !memeTel) throw new UserError('Ce code a déjà été utilisé sur un autre téléphone. Demandez un nouveau code à la direction.', 'CODE_UTILISE');
@@ -213,7 +214,7 @@ function enregistrerAppareil_(b) {
     var jeton = jetonAleatoire_();
     majCellule_(APPAREILS, ligne._ligne, 'jeton', jeton);
     majCellule_(APPAREILS, ligne._ligne, 'appareil_id', String(b.appareil_id || '').slice(0, 160));
-    majCellule_(APPAREILS, ligne._ligne, 'modele', ((b.web && !role) ? 'WEB ' : '') + String(b.modele || '').slice(0, 80));
+    majCellule_(APPAREILS, ligne._ligne, 'modele', ((b.web && (!role || role === 'camion')) ? 'WEB ' : '') + String(b.modele || '').slice(0, 80));
     majCellule_(APPAREILS, ligne._ligne, 'enregistre_le', maintenant_());
     journal_({ id: 'APP', nom: 'Appareil ' + code }, 'appareil+', role || st.code);
     if (role === 'camion') return { jeton: jeton, role: role, nom: cam.nom, camion: { code: cam.code, nom: cam.nom } };
