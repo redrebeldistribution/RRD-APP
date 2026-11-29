@@ -77,7 +77,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="vente.js?v=5"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.41.2';
+var VERSION_APP = '1.41.3';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -901,15 +901,18 @@ function phImage(url) {
 function phEcranCompteur() {
   var r = PH.attente; if (!r) return ecranPhotos();
   var jg = r.type.indexOf('JAUGE') === 0;
-  view('<h1>' + (jg ? 'Photo du manomètre' : 'Photo du compteur') + '</h1><img class="prev" src="' + r.photo + '"><label>' + (jg ? 'Niveau du manomètre (%) — facultatif' : 'Index du compteur (gallons) — facultatif') + '</label>' +
+  view('<h1>' + (jg ? 'Photo du manomètre' : 'Photo du compteur') + '</h1><img class="prev" src="' + r.photo + '"><label>' + (jg ? 'Niveau du manomètre (%) — obligatoire' : 'Index du compteur (gallons) — facultatif') + '</label>' +
     '<input id="phIdx" inputmode="decimal" autocomplete="off" placeholder="' + (jg ? 'le chiffre montré par l\'aiguille' : 'les chiffres du compteur') + '">' +
-    '<p class="mut">' + (jg ? 'Écrivez le chiffre que montre l\'aiguille (0 à 100). Si vous n\'êtes pas sûr, laissez vide.' : 'Écrivez les chiffres exactement comme sur le compteur. Si vous ne pouvez pas les lire, laissez vide.') + '</p>',
+    '<p class="mut">' + (jg ? 'Écrivez le chiffre que montre l\'aiguille (0 à 100). Si l\'aiguille est entre deux chiffres, écrivez votre meilleure estimation.' : 'Écrivez les chiffres exactement comme sur le compteur. Si vous ne pouvez pas les lire, laissez vide.') + '</p>',
     '<button class="sec" onclick="PH.attente=null;ecranPhotos()">Reprendre la photo</button><button onclick="phValiderCompteur()">Enregistrer</button>', 'photoCompteur');
 }
 function phValiderCompteur() {
   var r = PH.attente; if (!r) return;
   var v = String($('phIdx').value || '').replace(/%/g, '').trim(), n = v ? nb(v) : null;   // même règle que les rapports : la virgule sépare les milliers
-  if (v && (n === null || (r.type.indexOf('JAUGE') === 0 && n > 100))) return alerte('Chiffres illisibles. Écrivez seulement les chiffres, ou laissez vide.');
+  var jg = r.type.indexOf('JAUGE') === 0;   // 29/11 (propriétaire) : le niveau estimé du manomètre est obligatoire
+  if (jg && !v) return alerte('Écrivez le niveau que montre l\'aiguille (0 à 100). Une estimation suffit.');
+  if (jg && (n === null || n < 0 || n > 100)) return alerte('Écrivez seulement un chiffre entre 0 et 100.');
+  if (v && n === null) return alerte('Chiffres illisibles. Écrivez seulement les chiffres, ou laissez vide.');
   r.compteur = v ? String(n) : ''; PH.attente = null; phGarder(r);
 }
 var BD_GALERIE = 'GALERIE : ';   // début de la note d'un bordereau dont la photo vient de la galerie
