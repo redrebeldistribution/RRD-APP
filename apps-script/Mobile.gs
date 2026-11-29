@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.48';
+var MOBILE_VERSION = 'm1.49';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -51,6 +51,7 @@ var VENTE_ENTETES = ['cid', 'station', 'date', 'heure', 'gallons', 'paiement', '
  * (sauf dernière vente et nombre de ventes). Un réservoir déjà lié à un autre client n'est jamais réécrit : la vente le note pour le bureau. */
 var RES_ONGLET = 'Réservoirs (pilote)';
 var RES_ENTETES = ['reservoir', 'client_tel', 'client_nom', 'station', 'premier_le', 'derniere_vente', 'ventes', 'source', 'note'];
+var MAX_APPAREILS_STATION = 2;   // m1.49 (propriétaire, 29/11/2026) : un code de station = son téléphone + une version web (navigateur), pas plus
 var MAX_APPAREILS_ROLE = 5;   // un code DIR ou CPT peut servir sur 5 appareils en même temps (demande du propriétaire, 26/11/2026)
 var ROLES_APPAREIL = { DIRECTION: 'management', COMPTA: 'accounting' };   // station = DIRECTION ou COMPTA → téléphone de la direction / comptabilité
 /* Contrôles avant d'accepter un rapport (chiffres « visiblement faux »). Réglables ici. */
@@ -189,16 +190,30 @@ function enregistrerAppareil_(b) {
       if (cam.code === CAM_TEST) { var rp = enregistrerPartage_(ligne, b, 'camion', code, MAX_APPAREILS_FORMATION); return { jeton: rp.jeton, role: 'camion', nom: cam.nom, camion: { code: cam.code, nom: cam.nom } }; }
     }
     if (String(ligne.station).trim().toUpperCase() === STATION_FORMATION) return enregistrerFormation_(ligne, b, code);
-    var ancien = String(ligne.appareil_id || '').split('|').filter(String), envoye = String(b.appareil_id || '').split('|').filter(String);
-    var memeTel = envoye.some(function (x) { return ancien.indexOf(x) >= 0; });
-    if (String(ligne.jeton || '').trim() && !memeTel) throw new UserError('Ce code a déjà été utilisé sur un autre téléphone. Demandez un nouveau code à la direction.', 'CODE_UTILISE');
+    var apps = appListe_(ligne.appareil_id), envoye = String(b.appareil_id || '').split('|').filter(String);
+    var memeTel = apps.some(function (a) { return a.split('|').some(function (x) { return envoye.indexOf(x.trim()) >= 0; }); });
+    var dejaJ = String(ligne.jeton || '').trim();
     var st = role ? null : stations_().filter(function (s) { return String(s.code) === String(ligne.station).trim() && estVrai_(s.actif); })[0];
     if (!role && !st) throw new UserError('La station de ce code n\'existe pas ou est inactive.', 'CODE');
+    /* m1.49 (propriétaire, 29/11/2026) : un code de station s'ouvre sur son téléphone ET dans un navigateur (version web), avec le même jeton.
+       Un seul téléphone et un seul navigateur par code ; « Libérer » dans Téléphones les déconnecte tous les deux. */
+    if (!role && dejaJ && (!memeTel || apps.length > 1)) {
+      if (!memeTel) {
+        var mods = String(ligne.modele || '').split(' || ');
+        var estWebM = function (m) { m = String(m || '').trim(); return /^WEB /.test(m) || (!!m && m.indexOf('; wv)') < 0); };
+        var dejaWeb = mods.some(estWebM), dejaTel = mods.some(function (m) { return String(m || '').trim() && !estWebM(m); });
+        if (b.web && dejaWeb) throw new UserError('Ce code est déjà ouvert dans un autre navigateur. Demandez à la direction de le libérer, ou utilisez le même navigateur.', 'CODE_UTILISE');
+        if (!b.web && dejaTel) throw new UserError('Ce code a déjà été utilisé sur un autre téléphone. Demandez un nouveau code à la direction.', 'CODE_UTILISE');
+      }
+      enregistrerPartage_(ligne, { appareil_id: b.appareil_id, modele: (b.web ? 'WEB ' : '') + String(b.modele || '') }, 'station', code, MAX_APPAREILS_STATION);
+      return { jeton: dejaJ, station: { code: st.code, nom: st.nom }, fonctions: fonctionsDe_(ligne, st.code) };
+    }
+    if (dejaJ && !memeTel) throw new UserError('Ce code a déjà été utilisé sur un autre téléphone. Demandez un nouveau code à la direction.', 'CODE_UTILISE');
     // m1.47 (propriétaire, 28/11/2026) : une station peut utiliser la version web si elle doit passer par un iPhone pour un temps (un téléphone par code, comme d'habitude).
     var jeton = jetonAleatoire_();
     majCellule_(APPAREILS, ligne._ligne, 'jeton', jeton);
     majCellule_(APPAREILS, ligne._ligne, 'appareil_id', String(b.appareil_id || '').slice(0, 160));
-    majCellule_(APPAREILS, ligne._ligne, 'modele', String(b.modele || '').slice(0, 80));
+    majCellule_(APPAREILS, ligne._ligne, 'modele', ((b.web && !role) ? 'WEB ' : '') + String(b.modele || '').slice(0, 80));
     majCellule_(APPAREILS, ligne._ligne, 'enregistre_le', maintenant_());
     journal_({ id: 'APP', nom: 'Appareil ' + code }, 'appareil+', role || st.code);
     if (role === 'camion') return { jeton: jeton, role: role, nom: cam.nom, camion: { code: cam.code, nom: cam.nom } };
