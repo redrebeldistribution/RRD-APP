@@ -231,7 +231,7 @@ function appListe_(v) { return String(v || '').split(';').map(function (x) { ret
 function enregistrerFormation_(ligne, b, code) {
   var st = stations_().filter(function (s) { return String(s.code) === STATION_FORMATION && estVrai_(s.actif); })[0];
   if (!st) throw new UserError('La station de ce code n\'existe pas ou est inactive.', 'CODE');
-  if (b.web) throw new UserError('La version web est réservée à la direction et à la comptabilité. Pour une station, installez l\'application Android.', 'CODE');
+  // m1.49 (propriétaire, 29/11/2026) : le code de formation s'ouvre aussi dans la version web, comme les codes de station.
   var r = enregistrerPartage_(ligne, b, 'formation', code, MAX_APPAREILS_FORMATION);
   TST_DEPUIS_ = Date.now(); PropertiesService.getScriptProperties().setProperty('TST_DEPUIS', String(TST_DEPUIS_));   // m1.45 : on repart de zéro
   journal_({ id: 'APP', nom: 'Appareil ' + code }, 'formation-zero', maintenant_());
