@@ -77,7 +77,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="vente.js?v=5"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.41.1';
+var VERSION_APP = '1.41.2';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -558,11 +558,12 @@ function ecranFormulaire(msgErr) {
     h += champHtml(f);
     if (argentOn()) {
       if (f.k === 'counted_cash') h += argNomHtml('caisse_par', 'Caisse gardée par (nom) *', 'la personne qui garde l\'argent de la caisse');
-      if (f.k === 'bank_deposit') h += argNomHtml('depot_par', 'Dépôt fait par (nom) — s\'il y a un dépôt', '');
+      if (f.k === 'bank_deposit') h += '<div class="mut" id="depHtg"></div>' + argNomHtml('depot_par', 'Dépôt fait par (nom) — s\'il y a un dépôt', '');
       if (f.k === 'withdrawals') h += '<label for="f_remis_bureau">Remis au bureau <span class="unit">(' + DEV + ')</span></label><input id="f_remis_bureau" inputmode="decimal" autocomplete="off" value="' + esc(V.remis_bureau || '') + '">' +
         argNomHtml('remis_bureau_a', 'Reçu par (nom de la personne du bureau) — s\'il y a de l\'argent remis', '');
     }
     if (f.k === 'closing_meter') h += '<div class="note">Gallons vendus : <b id="gal">—</b></div>';
+    if (f.k === 'bank_deposit' && !argentOn()) h += '<div class="mut" id="depHtg"></div>';
     if (f.k === 'other_expenses') h += '<label for="f_other_expenses_detail">Détail des autres dépenses</label><input id="f_other_expenses_detail" value="' + esc(V.other_expenses_detail || '') + '">';
   });
   h += '<label for="f_notes">Notes (facultatif)</label><textarea id="f_notes">' + esc(V.notes || '') + '</textarea>' +
@@ -588,6 +589,8 @@ function majGallons() {
   var o = nb(($('f_opening_meter') || {}).value || ''), c = nb(($('f_closing_meter') || {}).value || '');
   var el = $('gal'); if (!el) return;
   el.textContent = (o === null || c === null) ? '—' : (c < o ? 'compteur de fermeture plus petit !' : fmt(c - o) + ' gal');
+  var d = $('depHtg'), m = nb(($('f_bank_deposit') || {}).value || '');   // dépôt en HTD → montant en gourdes du bordereau
+  if (d) d.innerHTML = m !== null && m > 0 ? '= <b>' + fmt(m * 5) + ' HTG</b> sur le bordereau de la banque (5 HTG = 1 HTD)' : '';
 }
 /* Photo de la page du registre (propriétaire, 27/11/2026) : comme le bordereau, l'appareil photo d'abord ; la galerie reste possible,
  * avec une explication obligatoire qui part dans les notes du rapport. */
@@ -914,13 +917,19 @@ function phEcranBordereau() {
   var r = PH.attente; if (!r) return ecranPhotos();
   view('<h1>Bordereau de dépôt</h1><img class="prev" src="' + r.photo + '">' +
     (r.galerie ? '<div class="wait">Photo choisie dans la galerie, pas prise maintenant.</div><label>Pourquoi la photo vient-elle de la galerie ? (obligatoire)</label><input id="bdGal" autocomplete="off" maxlength="120" placeholder="expliquez en quelques mots">' : '') +
-    '<label>Montant écrit sur le bordereau</label><input id="bdMt" inputmode="decimal" autocomplete="off" placeholder="seulement les chiffres">' +
-    '<label>Monnaie</label><select id="bdDev"><option value="HTG">Gourdes (HTG)</option><option value="USD">Dollars US (USD)</option></select>' +
+    '<label>Montant écrit sur le bordereau (comme sur le papier de la banque)</label><input id="bdMt" inputmode="decimal" autocomplete="off" placeholder="seulement les chiffres" oninput="bdConv()">' +
+    '<label>Monnaie</label><select id="bdDev" onchange="bdConv()"><option value="HTG">Gourdes (HTG)</option><option value="USD">Dollars US (USD)</option></select>' +
+    '<div class="note" id="bdHtd">La banque écrit en gourdes (HTG). Le rapport compte en HTD : 5 HTG = 1 HTD.</div>' +
     '<label>Dépôt fait pour</label><select id="bdBen">' + BD_BENEF.map(function (b) { return '<option>' + esc(b) + '</option>'; }).join('') + '</select>' +
     '<label>Date du dépôt</label><input type="date" id="bdDate" value="' + r.date + '" max="' + r.date + '">' +
     '<label>N° du bordereau (facultatif)</label><input id="bdNum" autocomplete="off">' +
     '<label>Note (facultatif)</label><input id="bdNote" autocomplete="off"' + (r.galerie ? ' maxlength="60"' : '') + '>',
     '<button class="sec" onclick="PH.attente=null;ecranPhotos()">Annuler</button><button onclick="phValiderBordereau()">Envoyer</button>', 'photoBordereau');
+}
+function bdConv() {   // 28/11 (propriétaire) : le bordereau est en gourdes, le rapport en HTD — on montre les deux
+  var b = $('bdHtd'), m = nb($('bdMt').value); if (!b) return;
+  if ($('bdDev').value !== 'HTG' || m === null || !(m > 0)) { b.innerHTML = 'La banque écrit en gourdes (HTG). Le rapport compte en HTD : 5 HTG = 1 HTD.'; return; }
+  b.innerHTML = fmt(m) + ' HTG = <b>' + fmt(Math.round(m / 5 * 100) / 100) + ' HTD</b> — c\'est ce montant qui va dans « Dépôt en banque » du rapport.';
 }
 function phValiderBordereau() {
   var r = PH.attente; if (!r) return;
