@@ -82,7 +82,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="objectifs.js?v=2"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.44.1';
+var VERSION_APP = '1.44.2';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -2393,7 +2393,7 @@ function ongletLivrer(data, msg, relire) {
       else if (s.retard > 0) quand = '<b style="color:var(--bad)">En retard de ' + s.retard + ' j</b> — attendu le ' + dfr(s.prochaine).slice(0, 5);
       else if (s.retard === 0) quand = '<b>Attendu aujourd\'hui</b>';
       else quand = 'Attendu dans ' + (-s.retard) + ' j (' + dfr(s.prochaine).slice(0, 5) + ')';
-      return '<div class="card"><div><b>' + esc(s.nom) + '</b>' + (s.groupe ? ' <span class="badge">' + esc(s.groupe) + '</span>' : '') + (s.station ? ' <span class="badge">notre station</span>' : '') + '<div>' + quand + '</div>' +
+      return '<div class="card"><div><b>' + esc(s.nom) + '</b>' + (s.groupe ? ' <span class="badge">' + esc(s.groupe) + '</span>' : '') + (s.station ? ' <span class="badge">notre station</span>' : '') + '</div><div>' + quand + '</div>' +
         (s.rythme ? '<div class="mut">Dernière livraison : ' + dfr(s.dernier).slice(0, 5) + ' (il y a ' + s.depuis + ' j) · d\'habitude tous les ' + fmt(s.rythme) + ' j · environ ' + fmt(s.gallons) + ' gal</div><div class="mut">Calculé sur ' + s.utilises + ' jours de livraison, du ' + dfr(s.du).slice(0, 5) + ' au ' + dfr(s.dernier).slice(0, 5) + '.</div>' : '<div class="mut">Pas assez de livraisons pour un rythme (' + s.n + ').</div>') +
         (s.stock ? '<div class="mut">' + (s.stock.fiable ? 'Stock estimé au ' + dfr(s.stock.au).slice(0, 5) + ' : ' + fmt(s.stock.gallons) + ' gal (' + s.stock.pct + ' %) · ventes ≈ ' + fmt(s.stock.vente_jour) + ' gal par jour' : 'Stock estimé pas utilisé : ' + esc(s.stock.raison)) + '</div>' : '') +
         (s.solde > 0 ? '<div style="color:var(--bad)">Doit : <b>' + fmt(s.solde) + ' ' + dv + '</b></div>' : '') + '</div>';
