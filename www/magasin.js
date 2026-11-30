@@ -94,8 +94,10 @@ function mgMvLigne(m) {
   else if (m.genre === 'panne' || m.genre === 'repare') t = esc(mgLieuNom(m.de)) + ' · ' + esc(m.note || '');
   else t = fmt(q) + ' ' + esc(mgUnite(a, q)) + (m.de ? ' · de ' + esc(mgLieuNom(m.de)) : '') + (m.vers ? ' → ' + esc(mgLieuNom(m.vers)) : '') +
     (m.genre === 'entree' ? (m.valeur_unit === null ? ' · <span style="color:var(--warn)">valeur à trouver</span>' : ' · ' + mgVal(m.valeur_unit, m.devise) + ' l\'unité' + (m.facture_id ? ' · facture ✓' : ' · <span style="color:var(--warn)">sans facture</span>')) : '') +
-    (m.statut === 'en_route' ? ' · <span style="color:var(--warn)">en route</span>' : m.statut === 'recu' ? ' · <span style="color:var(--ok)">reçu ✓</span>' : '');
-  return '<div class="card" onclick="mgArticle(\'' + esc(m.article) + '\')" style="cursor:pointer"><div class="row"><div><b>' + esc(a.nom) + '</b><div class="mut">' + esc(String(m.le).slice(8, 10) + '/' + String(m.le).slice(5, 7) + ' ' + String(m.le).slice(11, 16)) + ' · ' + (MG_NOMS[m.genre] || esc(m.genre)) + '</div><div>' + t + '</div></div></div></div>';
+    (m.annule ? '' : m.statut === 'en_route' ? ' · <span style="color:var(--warn)">en route</span>' : m.statut === 'recu' ? ' · <span style="color:var(--ok)">reçu ✓</span>' : '');
+  if (m.annule) t = '<s>' + t + '</s><div style="color:var(--bad)">Annulé par la direction' + (m.motif_annulation ? ' : ' + esc(m.motif_annulation) : '') + '</div>';
+  else if (m.valeur_source) t += '<div class="mut">Valeur mise par le bureau : ' + esc(m.valeur_source) + '</div>';
+  return '<div class="card" onclick="mgArticle(\'' + esc(m.article) + '\')" style="cursor:pointer' + (m.annule ? ';opacity:.6' : '') + '"><div class="row"><div><b>' + esc(a.nom) + '</b><div class="mut">' + esc(String(m.le).slice(8, 10) + '/' + String(m.le).slice(5, 7) + ' ' + String(m.le).slice(11, 16)) + ' · ' + (MG_NOMS[m.genre] || esc(m.genre)) + '</div><div>' + t + '</div></div></div></div>';
 }
 
 /* ---------- Scanner ---------- */
@@ -247,7 +249,7 @@ function mgArticle(id, msg) {
   else h += '<div class="card"><div class="big">' + fmt(qm) + ' ' + esc(mgUnite(a, qm)) + ' au magasin</div>' + (a.emplacement ? '<div class="mut">Étagère ' + esc(a.emplacement) + '</div>' : '') +
     (a.seuil !== null && a.seuil !== undefined ? '<div class="mut">Prévenir à ' + fmt(a.seuil) + (qm <= a.seuil ? ' — <b style="color:var(--warn)">stock bas</b>' : '') + '</div>' : '') +
     (lieux.filter(function (k) { return k !== m.code; }).length ? '<div class="mut" style="margin-top:6px">Ailleurs : ' + lieux.filter(function (k) { return k !== m.code; }).map(function (k) { return esc(mgLieuNom(k)) + ' ' + fmt(a.qte[k]); }).join(' · ') + '</div>' : '') + '</div>';
-  h += '<div class="note">' + (a.valeur === null || a.valeur === undefined ? '💲 <b>Valeur à trouver</b> : aucune facture enregistrée.' : '💲 ' + mgVal(a.valeur, a.devise) + ' l\'unité (dernier achat)' + (a.facture ? ' · facture ✓' : ' · <b>sans facture</b>')) + '</div>';
+  h += '<div class="note">' + (a.valeur === null || a.valeur === undefined ? '💲 <b>Valeur à trouver</b> : aucune facture enregistrée.' : '💲 ' + mgVal(a.valeur, a.devise) + ' l\'unité (dernier achat)' + (a.facture ? ' · facture ✓' : a.valeur_source ? ' · source : ' + esc(a.valeur_source) : ' · <b>sans facture</b>')) + '</div>';
   (a.en_route || []).forEach(function (r) { h += '<div class="wait">📦 ' + fmt(r.quantite) + ' en route vers ' + esc(mgLieuNom(r.vers)) + ' depuis le ' + esc(dfr(String(r.le).slice(0, 10)).slice(0, 5)) + '. La réception se confirme sur le téléphone qui reçoit.</div>'; });
   if (a.panne) h += '<div class="err">⚠️ En panne depuis le ' + esc(dfr(String(a.panne.le).slice(0, 10)).slice(0, 5)) + ' (' + esc(mgLieuNom(a.panne.lieu)) + ') : ' + esc(a.panne.note || '') + '</div>';
   var bt = function (g, t, cls) { return '<button class="' + (cls || 'sec') + '" style="flex:1 1 45%" onclick="mgMouvement(\'' + g + '\',\'' + esc(a.id) + '\')">' + t + '</button>'; };
@@ -480,15 +482,81 @@ function rendreMagasin() {
   if (!d.articles.length) h += '<div class="note">Aucun article enregistré dans ce magasin.</div>';
   h += d.articles.map(function (a) {
     var ou = Object.keys(a.qte).filter(function (k) { return a.qte[k] > 0; }).map(function (k) { return esc(nom(k)) + ' ' + fmt(a.qte[k]); }).join(' · ') || 'nulle part';
-    return '<div class="card" style="cursor:pointer" onclick="MGT.voir=MGT.voir===\'' + esc(a.id) + '\'?\'\':\'' + esc(a.id) + '\';rendreMagasin()"><div class="row"><div><b>' + esc(a.nom) + '</b>' + (a.fixe ? ' <span class="badge">fixe</span>' : '') + '<div class="mut">' + esc(a.id) + ' · ' + esc(a.categorie) + (a.serie ? ' · n° ' + esc(a.serie) : '') + '</div><div>' + ou + '</div></div>' +
-      '<div style="text-align:right">' + (a.valeur === null ? '<span class="badge b-warn">valeur à trouver</span>' : fmt(a.valeur) + ' ' + esc(a.devise) + '<div class="mut">' + (a.facture ? 'facture ✓' : 'sans facture') + '</div>') + (a.panne ? '<div style="color:var(--bad)">en panne</div>' : '') + '</div></div>' +
-      (MGT.voir === a.id ? '<img id="mgD_' + esc(a.id) + '" class="hidden" style="max-width:100%;max-height:260px;margin-top:8px;border-radius:8px"><div class="mut" id="mgD_' + esc(a.id) + '_m"></div>' : '') + '</div>';
+    return '<div class="card" style="cursor:pointer" onclick="if(event.target.closest(\'.mgNoClic\'))return;MGT.voir=MGT.voir===\'' + esc(a.id) + '\'?\'\':\'' + esc(a.id) + '\';MGT.edit=\'\';MGT.val=\'\';MGT.aller=!!MGT.voir;rendreMagasin()"><div class="row"><div><b>' + esc(a.nom) + '</b>' + (a.fixe ? ' <span class="badge">fixe</span>' : '') + '<div class="mut">' + esc(a.id) + ' · ' + esc(a.categorie) + (a.serie ? ' · n° ' + esc(a.serie) : '') + '</div><div>' + ou + '</div></div>' +
+      '<div style="text-align:right">' + (a.valeur === null ? '<span class="badge b-warn">valeur à trouver</span>' : fmt(a.valeur) + ' ' + esc(a.devise) + '<div class="mut">' + (a.facture ? 'facture ✓' : a.valeur_source ? 'source notée' : 'sans facture') + '</div>') + (a.panne ? '<div style="color:var(--bad)">en panne</div>' : '') + '</div></div>' +
+      (MGT.voir === a.id ? mgDirDetail(a) : '') + '</div>';
   }).join('');
   if (d.mouvements.length) h += '<h2>Derniers mouvements</h2><table><tr><th>Quand</th><th>Article</th><th>Mouvement</th><th class="n">Qté</th></tr>' + d.mouvements.slice(0, 40).map(function (m) {
     var a = d.articles.filter(function (x) { return x.id === m.article; })[0];
-    return '<tr><td>' + esc(String(m.le).slice(8, 10) + '/' + String(m.le).slice(5, 7) + ' ' + String(m.le).slice(11, 16)) + '</td><td>' + esc(a ? a.nom : m.article) + '</td><td>' + (MG_NOMS[m.genre] || esc(m.genre)) + (m.de_nom ? ' de ' + esc(m.de_nom) : '') + (m.vers_nom ? ' → ' + esc(m.vers_nom) : '') +
-      (m.statut === 'en_route' ? ' <span class="badge b-warn">en route</span>' : m.statut === 'recu' ? ' <span class="badge b-ok">reçu</span>' : '') + (m.note ? '<div class="mut">' + esc(m.note) + '</div>' : '') + '</td><td class="n">' + fmt(m.quantite) + '</td></tr>';
+    return '<tr' + (m.annule ? ' style="opacity:.55"' : '') + '><td>' + esc(String(m.le).slice(8, 10) + '/' + String(m.le).slice(5, 7) + ' ' + String(m.le).slice(11, 16)) + '</td><td>' + esc(a ? a.nom : m.article) + '</td><td>' + (m.annule ? '<span class="badge b-bad">annulé</span> ' : '') + (MG_NOMS[m.genre] || esc(m.genre)) + (m.de_nom ? ' de ' + esc(m.de_nom) : '') + (m.vers_nom ? ' → ' + esc(m.vers_nom) : '') +
+      (m.annule ? '' : m.statut === 'en_route' ? ' <span class="badge b-warn">en route</span>' : m.statut === 'recu' ? ' <span class="badge b-ok">reçu</span>' : '') + (m.note ? '<div class="mut">' + esc(m.note) + '</div>' : '') + '</td><td class="n">' + fmt(m.quantite) + '</td></tr>';
   }).join('') + '</table>';
   view(h);
-  if (MGT.voir) { var av = d.articles.filter(function (x) { return x.id === MGT.voir; })[0]; if (av && av.photo_id) mgVoirPhoto(av.photo_id, 'mgD_' + av.id, 'dir'); }
+  if (MGT.voir) { var av = d.articles.filter(function (x) { return x.id === MGT.voir; })[0]; if (av && av.photo_id) mgVoirPhoto(av.photo_id, 'mgD_' + av.id, 'dir'); if (MGT.aller) { var el = $('mgDet'); if (el) el.scrollIntoView(); MGT.aller = false; } }
+}
+
+/* m1.51 (propriétaire, 30/11/2026) : la direction corrige la fiche, met la valeur (avec sa source), annule un mouvement (avec un motif),
+ * ou retire un article. Rien n'est effacé : le mouvement annulé reste visible, barré, avec qui et pourquoi. La comptabilité voit seulement. */
+var MGT_CH = [['nom', 'Nom'], ['categorie', 'Catégorie'], ['code_barre', 'Code de l\'étiquette ou code-barres'], ['unite', 'Unité'], ['serie', 'Numéro de série'], ['emplacement', 'Étagère ou emplacement'], ['seuil', 'Prévenir quand il en reste'], ['note', 'Note']];
+function mgDirGestion() { return D && D.utilisateur && D.utilisateur.role === 'management'; }
+function mgDirDetail(a) {
+  var d = MGT.d, g = mgDirGestion(), nom = function (c) { return d.noms[c] || c; };
+  var h = '<div id="mgDet" class="mgNoClic" style="cursor:default;margin-top:10px;border-top:1px solid var(--sec);padding-top:10px">' +
+    '<img id="mgD_' + esc(a.id) + '" class="hidden" style="max-width:100%;max-height:260px;border-radius:8px"><div class="mut" id="mgD_' + esc(a.id) + '_m"></div>';
+  if (a.valeur_source) h += '<div class="mut">Source de la valeur : ' + esc(a.valeur_source) + '</div>';
+  if (a.note) h += '<div class="mut">Note : ' + esc(a.note) + '</div>';
+  if (g) {
+    if (MGT.edit === a.id) {
+      h += '<h3>✏️ Corriger la fiche</h3>' + MGT_CH.filter(function (c) { return a.genre === 'equipement' ? ['unite', 'seuil'].indexOf(c[0]) < 0 : c[0] !== 'serie'; }).map(function (c) {
+        if (c[0] === 'categorie') return '<label>' + c[1] + '</label><select id="mge_categorie">' + (d.categories || []).map(function (x) { return '<option' + (x === a.categorie ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>';
+        var v = c[0] === 'seuil' ? (a.seuil === null ? '' : a.seuil) : (a[c[0]] || '');
+        return '<label>' + c[1] + '</label><input id="mge_' + c[0] + '" value="' + esc(String(v)) + '"' + (c[0] === 'seuil' ? ' inputmode="decimal"' : '') + '>';
+      }).join('') + '<div style="display:flex;gap:8px;margin-top:10px"><button class="sec" onclick="MGT.edit=\'\';rendreMagasin()">Annuler</button><button id="mgeOk" onclick="mgDirModifier(\'' + esc(a.id) + '\')">Enregistrer</button></div>';
+    } else h += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="sec" onclick="MGT.edit=\'' + esc(a.id) + '\';rendreMagasin()">✏️ Corriger la fiche</button><button class="danger" onclick="mgDirRetirer(\'' + esc(a.id) + '\')">Retirer l\'article</button></div>';
+  }
+  var mv = d.mouvements.filter(function (m) { return m.article === a.id; });
+  h += '<h3>Mouvements de cet article</h3>' + (mv.length ? '' : '<p class="mut">Aucun.</p>') + mv.map(function (m) {
+    var t = (MG_NOMS[m.genre] || esc(m.genre)) + ' · ' + fmt(m.quantite) + (m.de_nom ? ' · de ' + esc(m.de_nom) : '') + (m.vers_nom ? ' → ' + esc(m.vers_nom) : '') +
+      ((m.genre === 'entree' || m.genre === 'installation') ? ' · ' + (m.valeur_unit === null ? '<b style="color:var(--warn)">valeur à trouver</b>' : fmt(m.valeur_unit) + ' ' + esc(m.devise) + ' l\'unité' + (m.facture_id ? ' (facture ✓)' : m.valeur_source ? ' (source : ' + esc(m.valeur_source) + ')' : ' (sans facture)')) : '') +
+      (m.annule ? '' : m.statut === 'en_route' ? ' <span class="badge b-warn">en route</span>' : m.statut === 'recu' ? ' <span class="badge b-ok">reçu</span>' : '');
+    var x = '<div class="note" style="' + (m.annule ? 'opacity:.6' : '') + '"><div class="mut">' + esc(m.id) + ' · ' + esc(m.le) + ' · ' + esc(m.par || '') + '</div>' + (m.annule ? '<s>' + t + '</s>' : t) +
+      (m.note ? '<div class="mut">' + esc(m.note) + '</div>' : '') +
+      (m.annule ? '<div style="color:var(--bad)">Annulé le ' + esc(m.annule_le) + ' par ' + esc(m.annule_par) + ' : ' + esc(m.motif_annulation) + '</div>' : '');
+    if (g && !m.annule) {
+      if (MGT.val === m.id) x += '<div class="row" style="margin-top:8px"><div><label>Valeur à l\'unité</label><input id="mgv_v" inputmode="decimal" value="' + (m.valeur_unit === null ? '' : m.valeur_unit) + '"></div><div style="flex:none;width:100px"><label>Monnaie</label><select id="mgv_d">' + (d.devises || ['HTG', 'USD']).map(function (x2) { return '<option' + (x2 === (m.devise || 'HTG') ? ' selected' : '') + '>' + x2 + '</option>'; }).join('') + '</select></div></div>' +
+        '<label>D\'où vient cette valeur (obligatoire)</label><input id="mgv_s" placeholder="ex. facture Sodigaz n° 1234 du 12/11" value="' + esc(m.valeur_source || '') + '">' +
+        '<div style="display:flex;gap:8px;margin-top:8px"><button class="sec" onclick="MGT.val=\'\';rendreMagasin()">Annuler</button><button id="mgvOk" onclick="mgDirValeur(\'' + esc(m.id) + '\')">Enregistrer la valeur</button></div>';
+      else x += '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">' + ((m.genre === 'entree' || m.genre === 'installation') ? '<button class="sec" onclick="MGT.val=\'' + esc(m.id) + '\';rendreMagasin()">💲 ' + (m.valeur_unit === null ? 'Mettre la valeur' : 'Corriger la valeur') + '</button>' : '') +
+        '<button class="sec" onclick="mgDirAnnuler(\'' + esc(m.id) + '\')">↩️ Annuler ce mouvement</button></div>';
+    }
+    return x + '</div>';
+  }).join('') + '</div>';
+  return h;
+}
+function mgDirApres(r) { MGT.d = r; MGT.edit = ''; MGT.val = ''; rendreMagasin(); if (r.msg) alerte(r.msg); }
+function mgDirErr(b, t) { return function (e) { var x = b && $(b); if (x) { x.disabled = false; x.textContent = t; } alerte(e && e.reseau ? 'Pas de connexion. Rien n\'est changé.' : (e && e.erreur) || 'Erreur.'); }; }
+function mgDirModifier(id) {
+  var p = { magasin: MGT.d.magasin.code, article: id };
+  MGT_CH.forEach(function (c) { var el = $('mge_' + c[0]); if (el) p[c[0]] = el.value; });
+  var b = $('mgeOk'); b.disabled = true; b.textContent = 'Envoi…';
+  call('magasinModifier', p).then(mgDirApres).catch(mgDirErr('mgeOk', 'Enregistrer'));
+}
+function mgDirValeur(mid) {
+  var v = String($('mgv_v').value).replace(/[\s  ]/g, '').replace(',', '.'), s = $('mgv_s').value.trim();
+  if (!v || !isFinite(Number(v)) || Number(v) < 0) return alerte('Écrivez la valeur à l\'unité (chiffres seulement).');
+  if (!s) return alerte('Écrivez d\'où vient cette valeur (facture, reçu, devis…).');
+  var b = $('mgvOk'); b.disabled = true; b.textContent = 'Envoi…';
+  call('magasinValeur', { magasin: MGT.d.magasin.code, mouvement: mid, valeur_unit: v, devise: $('mgv_d').value, source: s }).then(mgDirApres).catch(mgDirErr('mgvOk', 'Enregistrer la valeur'));
+}
+function mgDirAnnuler(mid) {
+  var motif = window.prompt('Annuler le mouvement ' + mid + ' ?\n\nIl restera visible, barré, et ne comptera plus dans le stock.\nPourquoi l\'annuler ?');
+  if (motif === null) return; if (!motif.trim()) return alerte('Il faut écrire pourquoi.');
+  call('magasinAnnuler', { magasin: MGT.d.magasin.code, mouvement: mid, motif: motif.trim() }).then(mgDirApres).catch(mgDirErr());
+}
+function mgDirRetirer(id, motif, forcer) {
+  if (!motif) { motif = window.prompt('Retirer l\'article ' + id + ' des listes ?\n\nSes mouvements restent dans la feuille. Pourquoi le retirer ?'); if (motif === null) return; if (!motif.trim()) return alerte('Il faut écrire pourquoi.'); }
+  call('magasinRetirer', { magasin: MGT.d.magasin.code, article: id, motif: motif.trim(), forcer: !!forcer }).then(function (r) { MGT.voir = ''; mgDirApres(r); }).catch(function (e) {
+    if (e && e.code === 'CONFIRMER') { if (confirm(e.erreur + '\n\nRetirer quand même ?')) mgDirRetirer(id, motif, true); return; }
+    mgDirErr()(e);
+  });
 }

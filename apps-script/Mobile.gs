@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.50';
+var MOBILE_VERSION = 'm1.51';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -695,6 +695,10 @@ function direction_(app, sous, p) {
     case 'stock': exiger_(ctx, ['management', 'accounting']); return stockEstime_();
     case 'magasin': exiger_(ctx, ['management', 'accounting']); return magBureau_(p);
     case 'magasinPhoto': exiger_(ctx, ['management', 'accounting']); return magVoirPhoto_('', p);
+    case 'magasinModifier': exiger_(ctx, ['management']); return magDirModifier_(ctx, p);
+    case 'magasinAnnuler': exiger_(ctx, ['management']); return magDirAnnuler_(ctx, p);
+    case 'magasinValeur': exiger_(ctx, ['management']); return magDirValeur_(ctx, p);
+    case 'magasinRetirer': exiger_(ctx, ['management']); return magDirRetirer_(ctx, p);
     case 'stockRegler': exiger_(ctx, ['management']); return stockRegler_(ctx, p);
     case 'camion': exiger_(ctx, ['management', 'accounting']); return camListe_(p);
     case 'camClient': exiger_(ctx, ['management', 'accounting']); return camClient_(ctx, p);
@@ -3123,7 +3127,8 @@ var MAG_EQUIP_PILOTE = ['TST', 'CAM:TEST'];   // stations et camions qui voient 
 var MAG_ART_ONGLET = 'Magasin articles';
 var MAG_ART_ENTETES = ['id', 'magasin', 'genre', 'nom', 'categorie', 'code_barre', 'unite', 'serie', 'fixe', 'emplacement', 'seuil', 'photo_id', 'cree_le', 'cree_par', 'cid', 'note', 'actif', 'modifie_le', 'modifie_par'];
 var MAG_MV_ONGLET = 'Magasin mouvements';
-var MAG_MV_ENTETES = ['id', 'cid', 'le', 'magasin', 'genre', 'article', 'quantite', 'de', 'vers', 'valeur_unit', 'devise', 'facture_id', 'photo_id', 'lat', 'lon', 'par', 'note', 'statut', 'recu_le', 'recu_par'];
+var MAG_MV_ENTETES = ['id', 'cid', 'le', 'magasin', 'genre', 'article', 'quantite', 'de', 'vers', 'valeur_unit', 'devise', 'facture_id', 'photo_id', 'lat', 'lon', 'par', 'note', 'statut', 'recu_le', 'recu_par',
+  'annule', 'annule_le', 'annule_par', 'motif_annulation', 'valeur_source', 'valeur_par'];   // m1.51 : la direction peut annuler un mouvement (avec un motif) ou mettre la valeur (avec sa source)
 var MAG_GENRES = ['entree', 'sortie', 'retour', 'deplacement', 'installation', 'comptage', 'panne', 'repare', 'rebut'];
 var MAG_CATEGORIES = ['Pompe', 'Compteur', 'Régulateur', 'Vanne', 'Tuyau / flexible', 'Manomètre', 'Joint', 'Générateur', 'Électricité', 'Balance', 'Outil', 'Pièce de camion', 'Bonbonne GPL', 'Autre'];
 var MAG_DEVISES = ['HTG', 'USD'];
@@ -3163,9 +3168,10 @@ function magLieux_(mag) {
 function magDuLieu_(lieu) { return (lieu === STATION_FORMATION || lieu === 'CAM:' + CAM_TEST) ? MAG_TEST : 'CARREFOUR'; }
 
 /** État calculé à partir des mouvements : quantité par endroit, valeur à l'unité (dernière facture), en route, panne. */
-function magCalc_(mag) {
+function magCalc_(mag) { return magCalcDe_(mag, magMouvements_()); }
+function magCalcDe_(mag, tous) {
   var arts = magArticles_().filter(function (a) { return a.magasin === mag && a.actif !== 'non'; });
-  var mvs = magMouvements_().filter(function (m) { return m.magasin === mag; });
+  var mvs = tous.filter(function (m) { return m.magasin === mag; });
   var par = {};
   arts.forEach(function (a) { par[a.id] = { a: a, qte: {}, valeur: null, devise: '', facture: false, en_route: [], panne: null, mvs: [] }; });
   var ajout = function (x, lieu, q) { if (!lieu) return; x.qte[lieu] = Math.round(((x.qte[lieu] || 0) + q) * 1000) / 1000; if (!x.qte[lieu]) delete x.qte[lieu]; };
@@ -3173,11 +3179,12 @@ function magCalc_(mag) {
     var x = par[m.article]; if (!x) return;
     var q = Number(m.quantite) || 0;
     x.mvs.push(m);
+    if (m.annule === 'oui') return;   // m1.51 : un mouvement annulé par la direction ne compte plus (il reste visible, barré)
     if (m.genre === 'entree' || m.genre === 'installation') ajout(x, m.vers, q);
     else if (m.genre === 'sortie' || m.genre === 'retour' || m.genre === 'deplacement') { ajout(x, m.de, -q); ajout(x, m.vers, q); }
     else if (m.genre === 'comptage') ajout(x, m.de || mag, q);
     else if (m.genre === 'rebut') ajout(x, m.de, -q);
-    if ((m.genre === 'entree' || m.genre === 'installation') && m.valeur_unit !== '' && isFinite(Number(m.valeur_unit))) { x.valeur = Number(m.valeur_unit); x.devise = m.devise; x.facture = !!m.facture_id; }
+    if ((m.genre === 'entree' || m.genre === 'installation') && m.valeur_unit !== '' && isFinite(Number(m.valeur_unit))) { x.valeur = Number(m.valeur_unit); x.devise = m.devise; x.facture = !!m.facture_id; x.source = m.valeur_source || ''; }
     if ((m.genre === 'sortie' || m.genre === 'deplacement') && m.statut === 'en_route') x.en_route.push(m);
     if (m.genre === 'panne') x.panne = m;
     if (m.genre === 'repare') x.panne = null;
@@ -3188,11 +3195,12 @@ function magPourTel_(x) {
   var a = x.a, lieux = Object.keys(x.qte).filter(function (k) { return x.qte[k] > 0; });
   return { id: a.id, genre: a.genre, nom: a.nom, categorie: a.categorie, code_barre: a.code_barre, unite: a.unite || (a.genre === 'equipement' ? 'unité' : 'pièce'),
     serie: a.serie, fixe: a.fixe === 'oui', emplacement: a.emplacement, seuil: magNum_(a.seuil), photo_id: a.photo_id, note: a.note,
-    qte: x.qte, lieu: a.genre === 'equipement' ? (lieux[0] || '') : '', valeur: x.valeur, devise: x.devise, facture: x.facture,
+    qte: x.qte, lieu: a.genre === 'equipement' ? (lieux[0] || '') : '', valeur: x.valeur, devise: x.devise, facture: x.facture, valeur_source: x.source || '',
     en_route: x.en_route.map(function (m) { return { id: m.id, vers: m.vers, quantite: Number(m.quantite), le: m.le }; }),
     panne: x.panne ? { id: x.panne.id, le: x.panne.le, note: x.panne.note, par: x.panne.par, lieu: x.panne.de } : null };
 }
-function magMvPourTel_(m) { return { id: m.id, le: m.le, genre: m.genre, article: m.article, quantite: Number(m.quantite), de: m.de, vers: m.vers, valeur_unit: m.valeur_unit === '' ? null : Number(m.valeur_unit), devise: m.devise, facture_id: m.facture_id, photo_id: m.photo_id, par: m.par, note: m.note, statut: m.statut, recu_le: m.recu_le }; }
+function magMvPourTel_(m) { return { id: m.id, le: m.le, genre: m.genre, article: m.article, quantite: Number(m.quantite), de: m.de, vers: m.vers, valeur_unit: m.valeur_unit === '' ? null : Number(m.valeur_unit), devise: m.devise, facture_id: m.facture_id, photo_id: m.photo_id, par: m.par, note: m.note, statut: m.statut, recu_le: m.recu_le,
+  annule: m.annule === 'oui', annule_le: m.annule_le, annule_par: m.annule_par, motif_annulation: m.motif_annulation, valeur_source: m.valeur_source, valeur_par: m.valeur_par }; }
 
 function magInit_(app) {
   var mag = app.magasin, c = magCalc_(mag);
@@ -3319,26 +3327,7 @@ function magasin_(app, p) {
       journal_({ id: app.id, nom: app.nom }, 'magasin-' + g, art.id + ' ' + o.quantite + ' ' + o.de + '→' + o.vers);
       fait = o.id;
     } else if (op === 'modifier') {
-      var am = arts.filter(function (x) { return x.id === String(p.article) && x.magasin === mag; })[0];
-      if (!am) throw new UserError('Article introuvable.');
-      var champs = { nom: 80, categorie: 40, code_barre: 80, unite: 20, serie: 60, emplacement: 40, seuil: 10, note: 200 }, ch = [];
-      Object.keys(champs).forEach(function (k) {
-        if (p[k] === undefined) return;
-        var v = String(p[k]).trim().slice(0, champs[k]);
-        if (k === 'nom' && !v) throw new UserError('Le nom ne peut pas être vide.');
-        if (k === 'categorie' && MAG_CATEGORIES.indexOf(v) < 0) v = 'Autre';
-        if (k === 'code_barre' && v && arts.some(function (a) { return a.id !== am.id && a.magasin === mag && a.actif !== 'non' && a.code_barre.toUpperCase() === v.toUpperCase(); })) throw new UserError('Ce code est déjà sur un autre article.');
-        if (k === 'seuil' && v && magNum_(v) === null) throw new UserError('Le seuil doit être un nombre.');
-        if (v !== am[k]) { magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, k, v); ch.push(k); }
-      });
-      if (p.photo) { var np = magPhoto_(p.photo, mag, 'article'); if (np) { magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'photo_id', np); ch.push('photo'); } }
-      if (ch.length) {
-        magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'modifie_le', maintenant_());
-        magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'modifie_par', app.id);
-        magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'cid', cid);
-        journal_({ id: app.id, nom: app.nom }, 'magasin-modif', am.id + ' : ' + ch.join(', '));
-      }
-      fait = am.id;
+      fait = magModifierArticle_({ id: app.id, nom: app.nom }, mag, arts, p);
     } else throw new UserError('Opération inconnue.');
     var e = magInit_(app); e.fait = fait; return e;
   } finally { lock.releaseLock(); }
@@ -3366,7 +3355,7 @@ function equipement_(app, p) {
   var liste = function () {
     var c = magCalc_(mag), noms = {}; magLieux_(mag).forEach(function (l) { noms[l.code] = l.nom; });
     var ici = c.arts.map(function (a) { return c.par[a.id]; }).filter(function (x) { return (x.qte[lieu] || 0) > 0; }).map(function (x) {
-      var t = magPourTel_(x); t.ici = x.qte[lieu]; delete t.valeur; delete t.devise; delete t.facture; return t; });
+      var t = magPourTel_(x); t.ici = x.qte[lieu]; delete t.valeur; delete t.devise; delete t.facture; delete t.valeur_source; return t; });
     var arrive = []; c.arts.forEach(function (a) { c.par[a.id].en_route.forEach(function (m) { if (m.vers === lieu) arrive.push({ id: m.id, article: a.id, nom: a.nom, genre: a.genre, quantite: Number(m.quantite), le: m.le, de: noms[m.de] || m.de, photo_id: a.photo_id }); }); });
     return { lieu: lieu, magasin: MAG_LIEUX[mag], articles: ici, a_recevoir: arrive };
   };
@@ -3378,7 +3367,7 @@ function equipement_(app, p) {
     if (mvs.some(function (m) { return m.cid === cid; })) { var l0 = liste(); l0.deja = true; return l0; }
     if (op === 'recu') {
       var m = mvs.filter(function (x) { return x.id === String(p.mouvement) && x.magasin === mag; })[0];
-      if (!m || m.vers !== lieu) throw new UserError('Envoi introuvable pour ce téléphone.');
+      if (!m || m.vers !== lieu || m.annule === 'oui') throw new UserError('Envoi introuvable pour ce téléphone (peut-être annulé par la direction).');
       if (m.statut !== 'en_route') { var l1 = liste(); l1.deja = true; return l1; }
       magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'statut', 'recu');
       magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'recu_le', maintenant_());
@@ -3400,7 +3389,100 @@ function equipement_(app, p) {
   } finally { lock.releaseLock(); }
 }
 
-/** Direction / comptabilité : vue du magasin (Carrefour ou test). Lecture seule. */
+/** Fiche d'un article : nom, catégorie, code, unité, série, emplacement, seuil, note, photo. Téléphone du magasin et direction. */
+function magModifierArticle_(qui, mag, arts, p) {
+  var am = arts.filter(function (x) { return x.id === String(p.article) && x.magasin === mag; })[0];
+  if (!am) throw new UserError('Article introuvable.');
+  var champs = { nom: 80, categorie: 40, code_barre: 80, unite: 20, serie: 60, emplacement: 40, seuil: 10, note: 300 }, ch = [];
+  Object.keys(champs).forEach(function (k) {
+    if (p[k] === undefined || p[k] === null) return;
+    var v = String(p[k]).trim().slice(0, champs[k]);
+    if (k === 'nom' && !v) throw new UserError('Le nom ne peut pas être vide.');
+    if (k === 'categorie' && MAG_CATEGORIES.indexOf(v) < 0) v = 'Autre';
+    if (k === 'code_barre' && v && arts.some(function (a) { return a.id !== am.id && a.magasin === mag && a.actif !== 'non' && (a.code_barre.toUpperCase() === v.toUpperCase() || a.id === v.toUpperCase()); })) throw new UserError('Ce code est déjà sur un autre article.');
+    if (k === 'seuil' && v && magNum_(v) === null) throw new UserError('Le seuil doit être un nombre.');
+    if (v !== am[k]) { magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, k, v); ch.push(k + ' : « ' + am[k] + ' » → « ' + v + ' »'); }
+  });
+  if (p.photo) { var np = magPhoto_(p.photo, mag, 'article'); if (np) { magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'photo_id', np); ch.push('photo'); } }
+  if (ch.length) {
+    magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'modifie_le', maintenant_());
+    magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'modifie_par', qui.id);
+    journal_(qui, 'magasin-modif', am.id + ' : ' + ch.join(' ; '));
+  }
+  return am.id;
+}
+
+/* m1.51 (propriétaire, 30/11/2026) : la direction peut corriger les fiches du magasin et annuler une entrée au besoin.
+ * Rien n'est effacé : un mouvement annulé reste dans la feuille, marqué « annule = oui » avec qui, quand et pourquoi, et ne compte plus.
+ * Un article retiré (actif = non) sort des listes ; ses mouvements restent. La comptabilité voit tout mais ne change rien. */
+function magDirMag_(p) { var m = String(p.magasin || '').toUpperCase(); if (!MAG_LIEUX[m]) throw new UserError('Magasin inconnu.'); return m; }
+function magDirModifier_(ctx, p) {
+  var mag = magDirMag_(p), lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try { magModifierArticle_(ctx, mag, magArticles_(), p); } finally { lock.releaseLock(); }
+  var r = magBureau_({ magasin: mag }); r.msg = 'Fiche enregistrée.'; return r;
+}
+function magDirAnnuler_(ctx, p) {
+  var mag = magDirMag_(p), motif = String(p.motif || '').trim().slice(0, 300);
+  if (!motif) throw new UserError('Écrivez pourquoi ce mouvement est annulé.');
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var mvs = magMouvements_(), m = mvs.filter(function (x) { return x.id === String(p.mouvement) && x.magasin === mag; })[0];
+    if (!m) throw new UserError('Mouvement introuvable.');
+    if (m.annule === 'oui') { var r0 = magBureau_({ magasin: mag }); r0.msg = 'Ce mouvement était déjà annulé.'; return r0; }
+    // Sans ce mouvement, aucun endroit ne doit se retrouver avec une quantité négative (ex. annuler un achat déjà sorti du magasin).
+    m.annule = 'oui';
+    var c = magCalcDe_(mag, mvs), x = c.par[m.article], neg = x ? Object.keys(x.qte).filter(function (k) { return x.qte[k] < 0; }) : [];
+    m.annule = '';
+    if (neg.length) {
+      var noms = {}; magLieux_(mag).forEach(function (l) { noms[l.code] = l.nom; });
+      throw new UserError('Impossible : sans ce mouvement, ' + neg.map(function (k) { return (noms[k] || k) + ' aurait ' + x.qte[k]; }).join(', ') + '. Annulez d\'abord les mouvements qui ont suivi (sorties, etc.).');
+    }
+    magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'annule', 'oui');
+    magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'annule_le', maintenant_());
+    magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'annule_par', ctx.id + ' (' + ctx.nom + ')');
+    magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'motif_annulation', motif);
+    journal_(ctx, 'magasin-annule', m.id + ' ' + m.genre + ' ' + m.article + ' : ' + motif);
+  } finally { lock.releaseLock(); }
+  var r = magBureau_({ magasin: mag }); r.msg = 'Mouvement ' + m.id + ' annulé.'; return r;
+}
+function magDirValeur_(ctx, p) {
+  var mag = magDirMag_(p), v = magNum_(p.valeur_unit), dev = String(p.devise || ''), src = String(p.source || '').trim().slice(0, 200);
+  if (v === null) throw new UserError('Écrivez la valeur à l\'unité (chiffres seulement).');
+  if (MAG_DEVISES.indexOf(dev) < 0) throw new UserError('Choisissez la monnaie.');
+  if (!src) throw new UserError('Écrivez d\'où vient cette valeur (ex. « facture Sodigaz n° 1234 du 12/11 »).');
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var m = magMouvements_().filter(function (x) { return x.id === String(p.mouvement) && x.magasin === mag; })[0];
+    if (!m || (m.genre !== 'entree' && m.genre !== 'installation')) throw new UserError('La valeur se met sur une entrée ou un enregistrement d\'équipement.');
+    if (m.annule === 'oui') throw new UserError('Ce mouvement est annulé.');
+    var avant = m.valeur_unit === '' ? 'vide' : m.valeur_unit + ' ' + m.devise;
+    magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'valeur_unit', v);
+    magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'devise', dev);
+    magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'valeur_source', src);
+    magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'valeur_par', ctx.id + ' (' + ctx.nom + ') le ' + maintenant_());
+    journal_(ctx, 'magasin-valeur', m.id + ' ' + m.article + ' : ' + avant + ' → ' + v + ' ' + dev + ' (' + src + ')');
+  } finally { lock.releaseLock(); }
+  var r = magBureau_({ magasin: mag }); r.msg = 'Valeur enregistrée.'; return r;
+}
+function magDirRetirer_(ctx, p) {
+  var mag = magDirMag_(p), motif = String(p.motif || '').trim().slice(0, 200);
+  if (!motif) throw new UserError('Écrivez pourquoi cet article est retiré.');
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var a = magArticles_().filter(function (x) { return x.id === String(p.article) && x.magasin === mag && x.actif !== 'non'; })[0];
+    if (!a) throw new UserError('Article introuvable.');
+    var x = magCalc_(mag).par[a.id], reste = x ? Object.keys(x.qte).filter(function (k) { return x.qte[k] > 0; }) : [];
+    if (reste.length && !p.forcer) throw new UserError('Cet article a encore ' + reste.map(function (k) { return x.qte[k] + ' à ' + k; }).join(', ') + '. Annulez ses mouvements, mettez-le au rebut, ou confirmez le retrait quand même.', 'CONFIRMER');
+    magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, a._ligne, 'actif', 'non');
+    magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, a._ligne, 'note', (a.note ? a.note + ' — ' : '') + 'Retiré le ' + maintenant_() + ' par ' + ctx.nom + ' : ' + motif);
+    magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, a._ligne, 'modifie_le', maintenant_());
+    magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, a._ligne, 'modifie_par', ctx.id);
+    journal_(ctx, 'magasin-retire', a.id + ' ' + a.nom + ' : ' + motif);
+  } finally { lock.releaseLock(); }
+  var r = magBureau_({ magasin: mag }); r.msg = 'Article ' + a.id + ' retiré des listes.'; return r;
+}
+
+/** Direction / comptabilité : vue du magasin (Carrefour ou test). La direction corrige avec les fonctions ci-dessus. */
 function magBureau_(p) {
   var mag = MAG_LIEUX[String(p.magasin || '').toUpperCase()] ? String(p.magasin).toUpperCase() : 'CARREFOUR';
   var c = magCalc_(mag), lieux = magLieux_(mag), noms = {}; lieux.forEach(function (l) { noms[l.code] = l.nom; });
@@ -3422,7 +3504,8 @@ function magBureau_(p) {
   return { magasin: { code: mag, nom: MAG_LIEUX[mag] }, magasins: Object.keys(MAG_LIEUX).map(function (k) { return { code: k, nom: MAG_LIEUX[k] }; }),
     lieux: lieux.map(function (l) { return tot[l.code]; }), articles: arts, en_route: enRoute, pannes: pannes,
     sans_valeur: arts.filter(function (t) { return t.valeur === null; }).map(function (t) { return { id: t.id, nom: t.nom }; }),
-    sans_facture: arts.filter(function (t) { return t.valeur !== null && !t.facture; }).map(function (t) { return { id: t.id, nom: t.nom }; }),
+    sans_facture: arts.filter(function (t) { return t.valeur !== null && !t.facture && !t.valeur_source; }).map(function (t) { return { id: t.id, nom: t.nom }; }),
     bas: arts.filter(function (t) { return t.genre === 'piece' && t.seuil !== null && (t.qte[mag] || 0) <= t.seuil; }).map(function (t) { return { id: t.id, nom: t.nom, qte: t.qte[mag] || 0, seuil: t.seuil }; }),
-    mouvements: c.mvs.slice(-100).reverse().map(function (m) { var o = magMvPourTel_(m); o.de_nom = noms[m.de] || m.de; o.vers_nom = noms[m.vers] || m.vers; return o; }), noms: noms };
+    mouvements: c.mvs.slice(-300).reverse().map(function (m) { var o = magMvPourTel_(m); o.de_nom = noms[m.de] || m.de; o.vers_nom = noms[m.vers] || m.vers; return o; }), noms: noms,
+    categories: MAG_CATEGORIES, devises: MAG_DEVISES };
 }
