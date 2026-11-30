@@ -2540,6 +2540,7 @@ function rhCandidaturesHtml(d) {
   var l = d.candidatures.filter(function (c) { return f === 'toutes' ? true : f === 'actives' ? ['refusée', 'archivée', 'embauchée'].indexOf(c.statut) < 0 : c.statut === f; });
   var h = '<label>Afficher</label><select onchange="RH.filtre=this.value;rhRendre()">' + rhOpts([{ code: 'actives', nom: 'En cours' }, { code: 'toutes', nom: 'Toutes' }].concat(d.statuts_c.map(function (s) { return { code: s, nom: s }; })), f) + '</select>';
   h += '<p class="mut">Les candidatures arrivent du site (page « Emplois »). Un numéro de téléphone ou un CV ne sert qu\'au recrutement.</p>';
+  h += rhBanqueHtml(d);
   if (!l.length) h += '<p class="mut">Aucune candidature.</p>';
   l.forEach(function (c) {
     var wa = rhWa(c.telephone);
@@ -2549,8 +2550,9 @@ function rhCandidaturesHtml(d) {
       (c.experience ? '<div style="white-space:pre-wrap;margin-top:6px"><span class="mut">Expérience :</span> ' + esc(c.experience) + '</div>' : '') + (c.message ? '<div style="white-space:pre-wrap;margin-top:4px">' + esc(c.message) + '</div>' : '') +
       '<div class="mut">' + [c.permis ? 'Permis de conduire : ' + esc(c.permis) : '', c.disponible ? 'Disponible : ' + esc(c.disponible) : '', c.entretien_le ? '<b>Entretien : ' + esc(dfr(c.entretien_le.slice(0, 10)).slice(0, 5) + ' ' + c.entretien_le.slice(11, 16)) + '</b>' : ''].filter(String).join(' · ') + '</div>' +
       (c.notes ? '<div class="mut" style="white-space:pre-wrap">Notes : ' + esc(c.notes) + '</div>' : '') + (c.employe_id ? '<div>Fiche employé : <a href="#" onclick="rhVoirEmp(\'' + esc(c.employe_id) + '\');return false">' + esc(c.employe_id) + '</a></div>' : '') +
+      rhTestsDe(c.id).slice(0, 2).map(rhTestLigne).join('') +
       '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">' + (c.a_cv ? '<button class="sec" style="padding:6px 10px" onclick="rhFichier(\'' + esc(c.id) + '\')">📄 CV</button>' : '') +
-      (d.peut_modifier && !c.employe_id ? '<button class="sec" style="padding:6px 10px" onclick="rhCandForm(\'' + esc(c.id) + '\')">✏️ Suivi</button><button style="padding:6px 10px" onclick="rhEmbForm(\'' + esc(c.id) + '\')">✅ Embaucher</button>' : '') + '</div><div id="rhc' + esc(c.id) + '"></div></div>';
+      (d.peut_modifier && !c.employe_id ? '<button class="sec" style="padding:6px 10px" onclick="rhCandForm(\'' + esc(c.id) + '\')">✏️ Suivi</button><button style="padding:6px 10px" onclick="rhEmbForm(\'' + esc(c.id) + '\')">✅ Embaucher</button>' : '') + (d.peut_modifier && !c.employe_id ? '<button class="sec" style="padding:6px 10px" onclick="rhTestForm(\'' + esc(c.id) + '\')">📝 Test en ligne</button>' : '') + '</div><div id="rhc' + esc(c.id) + '"></div></div>';
   });
   return h + '<div id="rhFich"></div>';
 }
@@ -2575,6 +2577,152 @@ function rhEmbForm(id) {
 }
 function rhEmbOk(id) {
   call('rhEmbaucher', { id: id, poste: $('reP').value, affectation: $('reA').value, date_embauche: $('reD').value }).then(function (d) { RH.vue = 'employes'; ongletRh(d, 'Fiche employé créée.'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+/* ---------- m1.56 (propriétaire 30/11/2026) : tests de recrutement en ligne (redrebel.us/test/) ----------
+ * Le lien est personnel et marche 48 heures, une seule fois. Les questions et les bonnes réponses ne sont pas dans l'application :
+ * elles sont dans l'onglet privé « RH Tests – Banque », rempli avec le fichier privé de la direction (bouton « Banque de questions »). */
+function rhTestsDe(cid) { return (RH.d.tests || []).filter(function (t) { return t.candidature_id === cid; }); }
+function rhTricheCoul(n) { return n === 'élevé' ? 'var(--bad)' : n === 'à vérifier' ? 'var(--warn)' : 'var(--ok)'; }
+function rhTestLigne(t) {
+  var st = { 'envoyé': 'lien envoyé, pas encore commencé', 'en cours': 'en cours', 'terminé': 'terminé', 'expiré': 'lien expiré', 'annulé': 'annulé', 'remplacé': 'remplacé par un nouveau lien' }[t.statut] || t.statut;
+  return '<div class="note" style="margin:6px 0">📝 <b>Test ' + esc(t.id) + '</b> · ' + esc(st) + (t.score ? ' · <b>' + esc(t.score) + '</b>' : '') +
+    (t.statut === 'terminé' || t.statut === 'en cours' ? ' · triche : <b style="color:' + rhTricheCoul(t.triche) + '">' + esc(t.triche || 'aucun signe') + '</b>' : '') +
+    (t.a_noter ? ' · <b style="color:var(--warn)">réponses écrites à noter</b>' : '') +
+    (t.statut === 'envoyé' ? '<div class="mut">À commencer avant le ' + esc(dfr(String(t.expire_le).slice(0, 10)).slice(0, 5) + ' ' + String(t.expire_le).slice(11, 16)) + '</div>' : '') +
+    '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + (t.statut !== 'envoyé' && t.statut !== 'expiré' && t.statut !== 'annulé' && t.statut !== 'remplacé' ? '<button style="padding:6px 10px" onclick="rhTestVoir(\'' + esc(t.id) + '\',\'' + esc(t.candidature_id) + '\')">📊 Résultats</button>' : '') +
+    (t.lien ? '<button class="sec" style="padding:6px 10px" onclick="rhTestLien(\'' + esc(t.id) + '\')">🔗 Lien</button>' : '') +
+    (RH.d.peut_modifier && (t.statut === 'envoyé' || t.statut === 'en cours') ? '<button class="sec" style="padding:6px 10px" onclick="rhTestAnnuler(\'' + esc(t.id) + '\')">Annuler</button>' : '') + '</div></div>';
+}
+function rhBanqueHtml(d) {
+  var b = d.banque_tests || {}, n = Object.keys(b).reduce(function (s, k) { return s + b[k]; }, 0);
+  if (!d.peut_modifier) return n ? '' : '<p class="mut">Tests en ligne : la banque de questions n\'est pas encore importée.</p>';
+  return '<div class="note">📝 <b>Tests en ligne</b> : ' + (n ? n + ' questions dans la banque privée.' : '<b style="color:var(--bad)">banque de questions vide</b>. Importez le fichier privé de la direction pour pouvoir envoyer des tests.') +
+    ' <label class="sec" style="display:inline-block;padding:4px 10px;border-radius:8px;cursor:pointer;margin:4px 0 0;border:1px solid var(--line)">' + (n ? 'Remplacer la banque' : 'Importer la banque') + '<input type="file" accept=".json,application/json" style="display:none" onchange="rhBanqueImporter(this)"></label>' +
+    '<div class="mut">Les questions et les réponses restent dans la feuille privée ; elles ne sont jamais dans l\'application ni sur le site.</div></div>';
+}
+function rhBanqueImporter(inp) {
+  var f = inp.files && inp.files[0]; if (!f) return;
+  var rd = new FileReader();
+  rd.onload = function () {
+    var j; try { j = JSON.parse(rd.result); } catch (e) { return alerte('Ce fichier n\'est pas une banque de questions (JSON illisible).'); }
+    if (!j || j.format !== 'rrd-banque-tests' || !(j.questions instanceof Array)) return alerte('Ce fichier n\'est pas la banque de questions RRD.');
+    if (!confirm('Remplacer toute la banque par les ' + j.questions.length + ' questions de ce fichier ? Les tests déjà envoyés gardent leurs questions si les identifiants restent les mêmes.')) return;
+    alerte('Import en cours…');
+    call('rhTestBanque', { questions: j.questions }).then(function (d) { ongletRh(d, j.questions.length + ' questions importées dans la banque privée.'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+  };
+  rd.readAsText(f); inp.value = '';
+}
+function rhProfilDe(poste) {
+  var p = String(poste || '').toLowerCase();
+  if (/gérant|gerant|superviseur/.test(p)) return 'Gérant(e) de station';
+  if (/bureau|compta|magasin/.test(p)) return 'Bureau / comptabilité';
+  if (/marketing|commercial|vente/.test(p)) return 'Marketing';
+  return 'Service client';
+}
+function rhTestForm(id) {
+  var c = RH.d.candidatures.filter(function (x) { return x.id === id; })[0], box = $('rhc' + id); if (!c || !box) return;
+  var prof = rhProfilDe(c.poste), oral = /pompiste|chauffeur|aide-chauffeur/i.test(c.poste);
+  var parts = (RH.d.test_profils || []).filter(function (p) { return p[0] === prof; })[0];
+  box.innerHTML = '<div class="note"><b>Test en ligne pour ' + esc(c.nom) + '</b>' +
+    (oral ? '<p style="color:var(--warn)">Pour les pompistes et les chauffeurs, le test se fait à l\'oral, en créole, à la station (guide privé de la direction). Le test en ligne reste possible si la personne lit bien le français.</p>' : '') +
+    '<label>Profil</label><select id="rtP" onchange="rhTestProfil()">' + rhOpts((RH.d.test_profils || []).map(function (p) { return p[0]; }), prof) + '</select>' +
+    '<div id="rtParts" style="margin-top:6px">' + (RH.d.test_parties || []).map(function (p) { return '<label style="display:flex;gap:8px;align-items:center;font-weight:400;margin:4px 0"><input type="checkbox" value="' + esc(p.code) + '" style="width:auto"' + (parts && parts[1].indexOf(p.code) >= 0 ? ' checked' : '') + ' onchange="rhTestDuree()"> ' + esc(p.titre) + ' <span class="mut">(' + p.minutes + ' min)</span></label>'; }).join('') + '</div>' +
+    '<div class="mut" id="rtDur"></div><p class="mut">Le lien est personnel : il marche 48 heures, une seule fois. Les questions arrivent une par une, dans un ordre différent pour chaque candidat, avec un minuteur. Un nouveau lien remplace l\'ancien s\'il n\'a pas été commencé.</p>' +
+    '<div style="margin-top:8px"><button onclick="rhTestCreer(\'' + esc(id) + '\')">Créer le lien du test</button></div></div>';
+  rhTestDuree();
+}
+function rhTestCoches() { var l = []; document.querySelectorAll('#rtParts input:checked').forEach(function (i) { l.push(i.value); }); return l; }
+function rhTestProfil() { var p = (RH.d.test_profils || []).filter(function (x) { return x[0] === $('rtP').value; })[0]; document.querySelectorAll('#rtParts input').forEach(function (i) { i.checked = !!p && p[1].indexOf(i.value) >= 0; }); rhTestDuree(); }
+function rhTestDuree() { var m = 0, l = rhTestCoches(); (RH.d.test_parties || []).forEach(function (p) { if (l.indexOf(p.code) >= 0) m += p.minutes; }); if ($('rtDur')) $('rtDur').textContent = l.length ? 'Durée : environ ' + m + ' minutes.' : 'Cochez au moins une partie.'; }
+function rhTestCreer(id) {
+  var l = rhTestCoches(); if (!l.length) return alerte('Cochez au moins une partie.');
+  call('rhTestCreer', { candidature_id: id, parties: l }).then(function (d) {
+    var t = d.nouveau_test; ongletRh(d, 'Lien du test créé pour ' + t.nom + '.');
+    setTimeout(function () { rhTestLienBox(id, t.lien, t.nom, t.minutes, t.expire_le); }, 50);
+  }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+function rhTestLien(tid) {
+  var t = (RH.d.tests || []).filter(function (x) { return x.id === tid; })[0]; if (!t || !t.lien) return;
+  var c = RH.d.candidatures.filter(function (x) { return x.id === t.candidature_id; })[0] || {}, m = 0;
+  t.parties.split(',').forEach(function (k) { (RH.d.test_parties || []).forEach(function (p) { if (p.code === k) m += p.minutes; }); });
+  rhTestLienBox(t.candidature_id, t.lien, c.nom || '', m, t.expire_le);
+}
+function rhTestLienBox(cid, lien, nom, minutes, expire) {
+  var c = RH.d.candidatures.filter(function (x) { return x.id === cid; })[0] || {}, box = $('rhc' + cid); if (!box) return;
+  var prenom = String(nom || '').replace(/^’/, '').split(' ')[0], wa = rhWa(c.telephone);
+  var msg = 'Bonjour ' + prenom + ', merci pour votre candidature chez Red Rebel. Voici votre test en ligne (environ ' + minutes + ' minutes) :\n' + lien +
+    '\nCe lien est personnel et marche une seule fois, jusqu\'au ' + dfr(String(expire).slice(0, 10)).slice(0, 5) + ' à ' + String(expire).slice(11, 16).replace(':', ' h ') + '. Faites-le seul, dans un endroit calme, avec une bonne connexion.';
+  RH.lienMsg = msg;
+  box.innerHTML = '<div class="note"><b>Lien du test</b><input id="rtLien" readonly value="' + esc(lien) + '" onclick="this.select()" style="margin-top:6px">' +
+    '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button style="padding:6px 10px" onclick="rhTestCopier()">📋 Copier le lien</button>' +
+    '<a class="pill" style="padding:6px 10px;border:1px solid var(--line);border-radius:8px" href="https://wa.me/' + (wa || '') + '?text=' + encodeURIComponent(msg) + '" target="_blank" rel="noopener">WhatsApp' + (wa ? ' à ' + esc(rhTel(c.telephone)) : '') + '</a></div>' +
+    '<div class="mut" style="white-space:pre-wrap;margin-top:6px">Message proposé :\n' + esc(msg) + '</div></div>';
+}
+function rhTestCopier() {
+  var i = $('rtLien'); i.select();
+  (navigator.clipboard ? navigator.clipboard.writeText(i.value) : Promise.reject()).then(function () { alerte('Lien copié.'); }).catch(function () { try { document.execCommand('copy'); alerte('Lien copié.'); } catch (e) { alerte('Sélectionnez le lien et copiez-le.'); } });
+}
+function rhTestAnnuler(tid) {
+  if (!confirm('Annuler ce test ? Le lien ne marchera plus.')) return;
+  call('rhTestAnnuler', { id: tid }).then(function (d) { ongletRh(d, 'Test annulé.'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+function rhTestVoir(tid, cid) {
+  var box = $('rhc' + cid); if (box) box.innerHTML = '<p class="mut">Chargement des résultats…</p>';
+  call('rhTest', { id: tid }).then(function (x) { rhTestRendre(x, cid); }).catch(function (e) { if (box) box.innerHTML = '<div class="err">' + esc(e.erreur || 'Pas de connexion.') + '</div>'; });
+}
+function rhTestRendre(x, cid, msg) {
+  var box = $('rhc' + cid); if (!box) return;
+  var r = x.resultat || {}, h = '<div class="card" style="background:#fff">' + (msg ? '<div class="okb">' + esc(msg) + '</div>' : '') +
+    '<div class="row"><div><b>Test ' + esc(x.id) + '</b> — ' + esc(x.statut) + '<div class="mut">Commencé ' + esc(x.debut_le || '—') + (x.fin_le ? ' · fini ' + esc(x.fin_le.slice(11, 16)) : '') + '</div></div>' +
+    '<div style="text-align:right"><button class="sec" style="padding:4px 8px" onclick="ongletRh()">Fermer</button></div></div>';
+  var sig = r.signes || {}, cles = Object.keys(sig);
+  h += '<div class="note" style="border-left:4px solid ' + rhTricheCoul(r.triche) + '"><b>Signes de triche : <span style="color:' + rhTricheCoul(r.triche) + '">' + esc(r.triche || 'aucun') + '</span></b>' +
+    (cles.length ? '<ul style="margin:6px 0 0;padding-left:18px">' + cles.map(function (k) { return '<li>' + esc((x.libelles || {})[k] || k) + ' : ' + sig[k] + ' fois' + (k === 'sortie' ? ' (en tout ' + Math.round(x.signaux.filter(function (s) { return s.type === 'sortie'; }).reduce(function (s, y) { return s + (Number(y.ms) || 0); }, 0) / 1000) + ' s hors de la page)' : '') + '</li>'; }).join('') + '</ul>' : '<div class="mut">Rien de noté.</div>') +
+    ((r.alertes || []).length ? '<ul style="margin:6px 0 0;padding-left:18px;color:var(--bad)">' + r.alertes.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul>' : '') +
+    '<div class="mut" style="margin-top:4px">Un signe seul ne prouve rien (une sortie peut être un appel). Parlez-en à l\'entretien. ' + (x.nb_photos ? x.nb_photos + ' photo(s) prise(s) avec son accord.' : (x.accord && /sans caméra/.test(x.accord) ? 'Caméra refusée.' : '')) + '</div>' +
+    (x.nb_photos ? '<button class="sec" style="padding:6px 10px;margin-top:6px" onclick="rhTestPhoto(\'' + esc(x.id) + '\',0,\'' + esc(cid) + '\')">📷 Voir les photos</button><div id="rtPh' + esc(cid) + '"></div>' : '') + '</div>';
+  h += '<table style="width:100%;border-collapse:collapse;margin:6px 0">' + x.parties.map(function (p) {
+    var s = (r.parties || {})[p.code] || {}, coul = /^fort/.test(s.niveau) ? 'var(--ok)' : /^acceptable/.test(s.niveau) ? 'var(--warn)' : 'var(--bad)';
+    var val = p.code === 'B' ? (s.alertes && s.alertes.length ? '<b style="color:var(--bad)">' + s.alertes.length + ' point(s) à discuter</b>' : 'pas d\'alerte') : '<b>' + s.points + ' / ' + s.max + '</b> <span style="color:' + coul + '">' + esc(s.niveau || '') + '</span>' + (s.ecrits_a_noter ? ' <span class="mut">(écrits à noter)</span>' : '');
+    return '<tr style="border-bottom:1px solid var(--line)"><td style="padding:6px 4px">' + esc(p.titre) + '<div class="mut">' + Math.round(p.duree_s / 60) + ' min sur ' + p.minutes + (p.coupe ? ' · temps écoulé' : '') + '</div></td><td style="padding:6px 4px;text-align:right">' + val +
+      (s.critiques_ratees && s.critiques_ratees.length ? '<div style="color:var(--bad)">⚠ Question importante ratée : ' + esc(s.critiques_ratees.join(', ')) + '</div>' : '') + '</td></tr>';
+  }).join('') + '</table>';
+  var B = (r.parties || {}).B;
+  if (B) h += '<div class="note"><b>Style de travail</b> (moyenne sur 5 ; 4 ou plus bien, moins de 3 à explorer)<div>' + Object.keys(B.domaines || {}).map(function (k) { var v = B.domaines[k]; return '<span style="display:inline-block;margin:2px 8px 2px 0">' + esc(k) + ' <b style="color:' + (v >= 4 ? 'var(--ok)' : v >= 3 ? 'var(--warn)' : 'var(--bad)') + '">' + v + '</b></span>'; }).join('') + '</div>' +
+    (B.alertes.length ? '<ul style="margin:6px 0 0;padding-left:18px;color:var(--bad)">' + B.alertes.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul>' : '') + '<div class="mut">Ne jamais décider sur cette partie seule.</div></div>';
+  var ecrits = [];
+  x.parties.forEach(function (p) { p.questions.forEach(function (q) { if (q.type === 'ecrit') ecrits.push(q); }); });
+  ecrits.forEach(function (q) {
+    h += '<div class="note"><b>' + esc(q.id) + ' — réponse écrite</b> <span class="mut">(' + (q.ms ? Math.round(q.ms / 60000) + ' min, ' : '') + (q.frappes || 0) + ' frappes)</span><div style="white-space:pre-wrap;margin:4px 0" class="mut">' + esc(q.texte) + '</div>' +
+      '<div style="white-space:pre-wrap;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px">' + (q.reponse ? esc(q.reponse) : '<i class="mut">pas de réponse</i>') + '</div>' +
+      '<details style="margin-top:4px"><summary class="mut">Grille de notation</summary><div style="white-space:pre-wrap" class="mut">' + esc(q.grille || '') + '</div></details>' +
+      (x.peut_modifier ? '<label>Note sur ' + q.points + '</label><input type="number" min="0" max="' + q.points + '" step="1" data-q="' + esc(q.id) + '" class="rtNote" value="' + esc(q.note) + '">' : '<div>Note : <b>' + (q.note === '' ? 'pas encore notée' : esc(q.note) + ' / ' + q.points) + '</b></div>') + '</div>';
+  });
+  h += '<details style="margin:8px 0"><summary><b>Toutes les réponses</b> (bonne réponse et temps pour chaque question)</summary>' + x.parties.map(function (p) {
+    return '<div style="margin-top:8px"><b>' + esc(p.titre) + '</b>' + p.questions.filter(function (q) { return q.type !== 'ecrit'; }).map(function (q) {
+      var t = q.ms ? (q.ms < 4000 ? '<b style="color:var(--warn)">' + (q.ms / 1000).toFixed(1) + ' s</b>' : Math.round(q.ms / 1000) + ' s') : '—';
+      if (q.type === 'echelle') return '<div class="mut" style="margin:4px 0">' + esc(q.id) + ' · ' + esc(q.texte) + ' → <b>' + esc(q.reponse || '—') + '</b>/5' + (q.inverse ? ' (phrase inversée)' : '') + ' · ' + t + '</div>';
+      return '<div style="margin:4px 0;font-size:14px">' + (q.reponse ? (q.juste ? '✅' : '❌') : '⏭️') + ' ' + esc(q.id) + (q.critique ? ' ⚠' : '') + ' · ' + esc(q.texte.split('\n')[0]).slice(0, 140) + '<div class="mut">Réponse : ' + esc(q.reponse ? q.reponse + ') ' + ((q.choix.filter(function (c) { return c.k === q.reponse; })[0] || {}).t || '') : 'aucune') + (q.juste ? '' : ' · bonne : ' + esc(q.bonne)) + ' · ' + t + '</div></div>';
+    }).join('') + '</div>';
+  }).join('') + '</details>';
+  if (x.peut_modifier) h += '<label>Commentaire</label><textarea id="rtCom" maxlength="1000">' + esc(x.commentaire || '') + '</textarea><div style="margin-top:8px"><button onclick="rhTestNoter(\'' + esc(x.id) + '\',\'' + esc(cid) + '\')">Enregistrer les notes</button></div>';
+  else if (x.commentaire) h += '<div class="mut">Commentaire : ' + esc(x.commentaire) + '</div>';
+  if (x.note_par) h += '<div class="mut">Noté par ' + esc(x.note_par) + ' le ' + esc(x.note_le) + '</div>';
+  box.innerHTML = h + '</div>';
+}
+function rhTestNoter(tid, cid) {
+  var n = {}; document.querySelectorAll('#rhc' + cid + ' .rtNote').forEach(function (i) { n[i.getAttribute('data-q')] = i.value; });
+  call('rhTestNoter', { id: tid, notes: n, commentaire: $('rtCom') ? $('rtCom').value : undefined }).then(function (x) {
+    (RH.d.tests || []).forEach(function (t) { if (t.id === tid) { t.score = x.resultat.score_txt; t.a_noter = x.resultat.a_noter; } });
+    rhTestRendre(x, cid, 'Notes enregistrées.');
+  }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
+}
+function rhTestPhoto(tid, n, cid) {
+  var box = $('rtPh' + cid); if (box) box.innerHTML = '<p class="mut">Ouverture de la photo…</p>';
+  call('rhTestPhoto', { id: tid, n: n }).then(function (f) {
+    if (box) box.innerHTML = '<img class="photo" src="' + f.donnees + '" alt="" style="max-width:240px"><div class="mut">Photo ' + (f.n + 1) + ' sur ' + f.total + ' · ' + esc(f.moment || '') + ' · ' + esc(f.le) + '</div>' +
+      (f.n + 1 < f.total ? '<button class="sec" style="padding:4px 8px" onclick="rhTestPhoto(\'' + esc(tid) + '\',' + (f.n + 1) + ',\'' + esc(cid) + '\')">Photo suivante</button>' : '');
+  }).catch(function (e) { if (box) box.innerHTML = '<div class="err">' + esc(e.erreur || 'Pas de connexion.') + '</div>'; });
 }
 function rhEmployesHtml(d) {
   var f = RH.efiltre || 'presents', l = d.employes.filter(function (e) { return f === 'tous' ? true : f === 'presents' ? e.statut !== 'parti' : e.affectation === f; });
