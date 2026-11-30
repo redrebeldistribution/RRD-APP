@@ -79,9 +79,10 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="vente.js?v=5"></script>
 <script src="qrcode.min.js?v=1"></script>
 <script src="magasin.js?v=2"></script>
+<script src="objectifs.js?v=1"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.43.1';
+var VERSION_APP = '1.44.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -440,6 +441,7 @@ function accueil() {
         '<button style="margin-top:8px" onclick="refaire(\'' + esc(r.ref) + '\')">Refaire ce rapport</button> <button class="sec" style="margin-top:8px" onclick="vuRejet(\'' + esc(r.ref) + '\')">J\'ai compris</button></div>';
     });
     rejetes.forEach(function (r) { h += '<div class="err">❌ Rapport ' + esc(r.ref) + ' (' + dfr(r.date) + ') refusé par le serveur :\n' + esc(r.erreur || '') + '\n<button class="sec" style="margin-top:8px" onclick="vuRejet(\'' + esc(r.ref) + '\')">J\'ai compris</button></div>'; });
+    h += objCarte();   // m1.52 : objectif du jour (seulement le chiffre du jour)
     if (!fonc('rapport')) { }   // m1.48 : pas de rapport sur ce téléphone
     else if (j.periodes.length) {
       h += '<button class="bigbtn" onclick="nouveau()">📋 Faire le rapport de fermeture</button>';
@@ -2034,7 +2036,7 @@ function exporterCsv() {
 }
 
 function entete() {
-  var tabs = [['alertes', '🚨 Alertes'], ['rapports', 'Rapports'], ['analyse', '📊 Analyse'], ['resume', 'Résumé du jour'], ['photos', '📷 Photos'], ['bordereaux', '🧾 Bordereaux'], ['stock', IC_CITERNE + ' Stock'], ['camion', '🚚 Camion'], ['livrer', '🧭 À livrer'], ['argent', '💵 Argent'], ['messages', '✉️ Messages'], ['chat', '💬 Chat'], ['demandes', '📝 Demandes'], ['honneur', '🏅 À l\'honneur'], ['rh', '👥 RH'], ['ventes', '🧾 Ventes'], ['magasin', '📦 Magasin'], ['prix', 'Prix']];
+  var tabs = [['alertes', '🚨 Alertes'], ['rapports', 'Rapports'], ['analyse', '📊 Analyse'], ['resume', 'Résumé du jour'], ['photos', '📷 Photos'], ['bordereaux', '🧾 Bordereaux'], ['stock', IC_CITERNE + ' Stock'], ['camion', '🚚 Camion'], ['livrer', '🧭 À livrer'], ['argent', '💵 Argent'], ['messages', '✉️ Messages'], ['chat', '💬 Chat'], ['demandes', '📝 Demandes'], ['honneur', '🏅 À l\'honneur'], ['rh', '👥 RH'], ['ventes', '🧾 Ventes'], ['objectifs', '🎯 Objectifs'], ['magasin', '📦 Magasin'], ['prix', 'Prix']];
   if (D.utilisateur.role === 'management') tabs.push(['appareils', 'Téléphones']);
   return '<h1>Tableau de bord</h1><div class="sub">' + esc(D.utilisateur.nom) + ' · ' + (D.utilisateur.role === 'management' ? 'Direction' : 'Comptabilité') + ' · montants en ' + DEV + ' · <a href="#" onclick="changerCode();return false">Changer de code</a></div>' +
     '<div class="mut">Version ' + VERSION_APP + ' (build ' + (window.RRD_BUILD || 0) + ')' + (S.majPrete ? ' — <b>mise à jour ' + esc(S.majPrete) + ' prête : fermez l\'application puis rouvrez-la</b>' : S.majErreur ? ' — mise à jour impossible : ' + esc(S.majErreur) : '') + '</div>' +
@@ -2042,7 +2044,7 @@ function entete() {
 }
 function charge() { view(entete() + '<p class="mut center">Chargement…</p>'); }
 function errTab(e) { view(entete() + '<div class="err">' + esc(e.reseau ? 'Pas de connexion. Réessayez.' : e.erreur) + '</div>', '<button class="sec" onclick="tableau(T.onglet)">Réessayer</button>'); }
-function tableau(o) { T.retour = ''; T.onglet = o; charge(); ({ rapports: ongletRapports, analyse: function () { ongletAnalyse(); }, resume: ongletResume, photos: ongletPhotos, bordereaux: ongletBordereaux, stock: function () { ongletStock(); }, camion: function () { ongletCamion(); }, livrer: function () { ongletLivrer(); }, chat: function () { ecranChat(); }, demandes: function () { ongletDemandes(); }, honneur: function () { ongletHonneur(); }, ventes: function () { ongletVentes(); }, magasin: function () { ongletMagasin(); }, alertes: function () { ongletAlertes(); }, rh: function () { ongletRh(); }, argent: function () { ongletArgent(); }, messages: function () { ongletMessages(); }, prix: ongletPrix, appareils: ongletAppareils })[o](); }
+function tableau(o) { T.retour = ''; T.onglet = o; charge(); ({ rapports: ongletRapports, analyse: function () { ongletAnalyse(); }, resume: ongletResume, photos: ongletPhotos, bordereaux: ongletBordereaux, stock: function () { ongletStock(); }, camion: function () { ongletCamion(); }, livrer: function () { ongletLivrer(); }, chat: function () { ecranChat(); }, demandes: function () { ongletDemandes(); }, honneur: function () { ongletHonneur(); }, ventes: function () { ongletVentes(); }, magasin: function () { ongletMagasin(); }, objectifs: function () { ongletObjectifs(); }, alertes: function () { ongletAlertes(); }, rh: function () { ongletRh(); }, argent: function () { ongletArgent(); }, messages: function () { ongletMessages(); }, prix: ongletPrix, appareils: ongletAppareils })[o](); }
 function badgeEcart(e) {
   if (e === null || e === undefined) return '<span class="badge b-warn">prix manquant</span>';
   if (Math.abs(e) < 1) return '<span class="badge b-ok">écart 0</span>';

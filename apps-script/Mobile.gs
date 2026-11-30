@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.51';
+var MOBILE_VERSION = 'm1.52';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -342,6 +342,7 @@ function initMobile_(app) {
   base.plafonds = plafonds_(tous);
   base.fonctions = app.fonctions;   // m1.48 : ce que ce téléphone peut faire
   base.equipement = magEquipOuvert_(String(st.code)) ? 1 : 0;   // m1.50 : écran Équipement (essai : TST)
+  base.objectif = objPourStation_(String(st.code), date, tous);   // m1.52 : seulement le chiffre du jour (jamais celui du mois)
   base.vente_pilote = aFonction_(app, 'vente') ? 1 : 0;   // le téléphone n'envoie ses ventes que si 1
   if (base.vente_pilote) {   // m1.41 (propriétaire 27/11 : c'est une caisse) : le prix du bureau, pour montrer le total au client et rendre la monnaie
     var pv = prixPour(lire_(SHEETS.PRIX), String(st.code), date);
@@ -694,6 +695,8 @@ function direction_(app, sous, p) {
     case 'messageSupprimer': exiger_(ctx, ['management']); return messageSupprimer_(ctx, p);
     case 'stock': exiger_(ctx, ['management', 'accounting']); return stockEstime_();
     case 'magasin': exiger_(ctx, ['management', 'accounting']); return magBureau_(p);
+    case 'objectifs': exiger_(ctx, ['management', 'accounting']); return objBureau_(p);
+    case 'objectifRegler': exiger_(ctx, ['management']); return objRegler_(ctx, p);
     case 'magasinPhoto': exiger_(ctx, ['management', 'accounting']); return magVoirPhoto_('', p);
     case 'magasinModifier': exiger_(ctx, ['management']); return magDirModifier_(ctx, p);
     case 'magasinAnnuler': exiger_(ctx, ['management']); return magDirAnnuler_(ctx, p);
@@ -3508,4 +3511,135 @@ function magBureau_(p) {
     bas: arts.filter(function (t) { return t.genre === 'piece' && t.seuil !== null && (t.qte[mag] || 0) <= t.seuil; }).map(function (t) { return { id: t.id, nom: t.nom, qte: t.qte[mag] || 0, seuil: t.seuil }; }),
     mouvements: c.mvs.slice(-300).reverse().map(function (m) { var o = magMvPourTel_(m); o.de_nom = noms[m.de] || m.de; o.vers_nom = noms[m.vers] || m.vers; return o; }), noms: noms,
     categories: MAG_CATEGORIES, devises: MAG_DEVISES };
+}
+
+/* ============================ Objectif du jour (m1.52, 30/11/2026) ============================
+ * Décision du propriétaire (30/11/2026) : la station ne voit que l'objectif du jour et ce qui manque, jamais l'objectif du mois
+ * (secret d'affaires). L'objectif du jour suit le rythme habituel de la station selon le jour de la semaine, il est plus exigeant
+ * que l'objectif réel (« défi », 10 % par défaut) et varie de quelques gallons chaque jour, de façon fixe pour la station et la date
+ * (même chiffre sur tous les appareils). Le téléphone ne reçoit que le chiffre du jour. La direction règle l'objectif réel du mois
+ * et le défi dans le tableau de bord ; la comptabilité voit sans changer.
+ */
+var OBJ_ONGLET = 'Objectifs (réglages)';
+var OBJ_ENTETES = ['station', 'mois', 'objectif_gal', 'defi_pct', 'source', 'modifie_le', 'modifie_par'];
+var OBJ_DEFI_DEFAUT = 10, OBJ_ECART_MAX = 4;   // écart du jour : de -4 à +4 gallons
+// Les objectifs eux-mêmes ne sont JAMAIS dans le code (dépôt public) : seulement dans l'onglet « Objectifs (réglages) » de la feuille privée.
+function objLire_() { return magLire_(OBJ_ONGLET, OBJ_ENTETES); }
+/** Réglage d'une station pour un mois ; sans ligne pour ce mois, le dernier mois réglé avant continue. */
+function objReglage_(lignes, code, mois) {
+  var l = lignes.filter(function (x) { return x.station === code && x.mois <= mois && Number(x.objectif_gal) > 0; })
+    .sort(function (a, b) { return a.mois < b.mois ? -1 : a.mois > b.mois ? 1 : a._ligne - b._ligne; });
+  var r = l[l.length - 1]; if (!r) return null;
+  var d = Number(r.defi_pct); if (!isFinite(d) || d < 0) d = OBJ_DEFI_DEFAUT;
+  return { objectif: Number(r.objectif_gal), defi: d, mois_regle: r.mois, source: r.source, modifie_le: r.modifie_le, modifie_par: r.modifie_par, reporte: r.mois !== mois };
+}
+function objJourSem_(d) { return new Date(d + 'T12:00:00Z').getUTCDay(); }
+function objJoursDuMois_(mois) {
+  var p = mois.split('-'), n = new Date(Date.UTC(+p[0], +p[1], 0)).getUTCDate(), l = [];
+  for (var i = 1; i <= n; i++) l.push(mois + '-' + ('0' + i).slice(-2));
+  return l;
+}
+/** Poids de chaque jour de la semaine d'après les rapports des 12 dernières semaines (adouci ; 1 sans assez d'historique). */
+function objPoids_(rapports, date) {
+  var lim = Utilities.formatDate(new Date(new Date(date + 'T12:00:00Z').getTime() - 84 * 864e5), 'UTC', 'yyyy-MM-dd'), parJour = {};
+  rapports.forEach(function (r) {
+    var d = iso(r.date_rapport); if (d < lim || d >= date) return;
+    var g = num(r.closing_meter) - num(r.opening_meter); if (!(g >= 0) || g > 5000) return;
+    parJour[d] = (parJour[d] || 0) + g;
+  });
+  var s = [0, 0, 0, 0, 0, 0, 0], n = [0, 0, 0, 0, 0, 0, 0], tot = 0, nb = 0;
+  Object.keys(parJour).forEach(function (d) { var w = objJourSem_(d); s[w] += parJour[d]; n[w]++; tot += parJour[d]; nb++; });
+  var moy = nb ? tot / nb : 0;
+  return s.map(function (x, i) { if (n[i] < 2 || !(moy > 0)) return 1; var w = 0.5 + 0.5 * (x / n[i]) / moy; return Math.max(0.6, Math.min(1.4, w)); });
+}
+function objEcart_(code, d) {   // petit écart fixe pour la station et la date (de -4 à +4 gallons)
+  var h = 2166136261, t = 'rrd|' + code + '|' + d;   // FNV-1a : bien mélangé, même résultat partout
+  for (var i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  h = (h ^ (h >>> 13)) >>> 0; h = Math.imul(h, 2246822507) >>> 0; h = (h ^ (h >>> 16)) >>> 0;
+  return (h % (2 * OBJ_ECART_MAX + 1)) - OBJ_ECART_MAX;
+}
+/** Les objectifs du jour d'un mois (avec le défi) et la part de l'objectif réel attendue à une date. */
+function objCalendrier_(code, mois, reg, poids) {
+  var jours = objJoursDuMois_(mois), W = 0;
+  jours.forEach(function (d) { W += poids[objJourSem_(d)]; });
+  var base = reg.objectif * (1 + reg.defi / 100);
+  return jours.map(function (d) {
+    var w = poids[objJourSem_(d)];
+    return { date: d, cible: Math.max(1, Math.round(base * w / W) + objEcart_(code, d)), part_reelle: reg.objectif * w / W };
+  });
+}
+/** Gallons vendus aujourd'hui : rapports du jour, puis le dernier index du compteur des photos de l'heure. */
+function objVendu_(code, date, rapports) {
+  var duJour = rapports.filter(function (r) { return iso(r.date_rapport) === date; });
+  var g = 0, dernier = null;
+  duJour.forEach(function (r) { var x = num(r.closing_meter) - num(r.opening_meter); if (x > 0 && x < 5000) g += x; var c = num(r.closing_meter); if (dernier === null || c > dernier) dernier = c; });
+  if (duJour.some(function (r) { return !String(r.periode || '') || String(r.periode) === 'PM'; })) return { vendu: Math.round(g), source: 'rapport' };
+  if (dernier === null) {   // ouverture = fermeture du dernier rapport avant aujourd'hui
+    var avant = rapports.filter(function (r) { return iso(r.date_rapport) < date; }).sort(function (a, b) { var da = iso(a.date_rapport), db = iso(b.date_rapport); return da !== db ? (da < db ? -1 : 1) : ORDRE_PERIODE[String(a.periode || '')] - ORDRE_PERIODE[String(b.periode || '')]; });
+    if (avant.length) dernier = num(avant[avant.length - 1].closing_meter);
+  }
+  var lu = null, heure = '';
+  phLire_(2500).forEach(function (p) {
+    if (p.station !== code || p.date !== date || p.type !== 'COMPTEUR' || p.compteur === '') return;
+    var c = Number(p.compteur); if (!isFinite(c)) return;
+    if (lu === null || c > lu) { lu = c; heure = String(p.pris_le).slice(11, 16); }
+  });
+  if (lu !== null && dernier !== null && lu >= dernier && lu - dernier < 3000) return { vendu: Math.round(g + lu - dernier), source: 'compteur', heure: heure };
+  return { vendu: Math.round(g), source: duJour.length ? 'rapport' : '' };
+}
+/** Pour le téléphone de la station : seulement le chiffre du jour. */
+function objPourStation_(code, date, rapports) {
+  try {
+    var mois = date.slice(0, 7), reg = objReglage_(objLire_(), code, mois);
+    if (!reg) return null;
+    var jour = objCalendrier_(code, mois, reg, objPoids_(rapports, date)).filter(function (x) { return x.date === date; })[0];
+    var v = objVendu_(code, date, rapports);
+    return { date: date, cible: jour.cible, vendu: v.vendu, manque: Math.max(0, jour.cible - v.vendu), source: v.source, heure: v.heure || '' };
+  } catch (e) { console.error(e && e.stack || e); return null; }
+}
+
+/** Direction / comptabilité : objectifs du mois, avancement, objectifs du jour envoyés. */
+function objBureau_(p) {
+  var auj = dateRapport(), mois = /^\d{4}-\d{2}$/.test(String(p.mois || '')) ? String(p.mois) : auj.slice(0, 7);
+  var lignes = objLire_(), tous = rapportsEffectifs_().filter(function (r) { return !estAnnule(r); });
+  var out = stations_().filter(function (s) { return estVrai_(s.actif); }).map(function (s) {
+    var code = String(s.code), rs = tous.filter(function (r) { return String(r.station) === code; }), reg = objReglage_(lignes, code, mois);
+    var o = { code: code, nom: s.nom, reglage: reg };
+    if (!reg) return o;
+    var ref = mois === auj.slice(0, 7) ? auj : (mois < auj.slice(0, 7) ? objJoursDuMois_(mois).slice(-1)[0] : mois + '-01');
+    var cal = objCalendrier_(code, mois, reg, objPoids_(rs, ref)), vendus = 0;
+    rs.forEach(function (r) { var d = iso(r.date_rapport); if (d.slice(0, 7) !== mois || d === auj) return; var x = num(r.closing_meter) - num(r.opening_meter); if (x > 0 && x < 5000) vendus += x; });
+    var vj = mois === auj.slice(0, 7) ? objVendu_(code, auj, rs) : null;
+    if (vj) vendus += vj.vendu;
+    var attendu = 0; cal.forEach(function (x) { if (x.date < auj) attendu += x.part_reelle; });
+    var j = cal.filter(function (x) { return x.date === auj; })[0];
+    o.vendu_mois = Math.round(vendus); o.attendu_a_date = Math.round(attendu);
+    o.aujourdhui = j && vj ? { cible: j.cible, vendu: vj.vendu, source: vj.source, heure: vj.heure || '' } : null;
+    o.cibles = cal.map(function (x) { return { date: x.date, cible: x.cible }; });
+    return o;
+  });
+  var jours = objJoursDuMois_(mois), ecoules = jours.filter(function (d) { return d < auj; }).length;
+  return { mois: mois, aujourdhui: auj, jours: jours.length, jours_ecoules: ecoules, defi_defaut: OBJ_DEFI_DEFAUT, stations: out };
+}
+function objRegler_(ctx, p) {
+  var code = String(p.station || '').trim().toUpperCase(), mois = String(p.mois || '');
+  if (!stations_().some(function (s) { return String(s.code) === code; })) throw new UserError('Station inconnue.');
+  if (!/^\d{4}-\d{2}$/.test(mois)) throw new UserError('Mois invalide.');
+  var obj = magNum_(p.objectif_gal), defi = magNum_(p.defi_pct);
+  if (obj === null || obj < 0 || obj > 100000) throw new UserError('Objectif en gallons illisible.');
+  if (defi === null || defi < 0 || defi > 50) throw new UserError('Le défi doit être entre 0 et 50 %.');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var l = objLire_().filter(function (x) { return x.station === code && x.mois === mois; })[0], src = 'Réglé par ' + ctx.nom + ' (tableau de bord)';
+    if (l) {
+      var avant = l.objectif_gal + ' gal, défi ' + l.defi_pct + ' %';
+      magMaj_(OBJ_ONGLET, OBJ_ENTETES, l._ligne, 'objectif_gal', String(Math.round(obj)));
+      magMaj_(OBJ_ONGLET, OBJ_ENTETES, l._ligne, 'defi_pct', String(defi));
+      magMaj_(OBJ_ONGLET, OBJ_ENTETES, l._ligne, 'source', src + ' ; avant : ' + avant);
+      magMaj_(OBJ_ONGLET, OBJ_ENTETES, l._ligne, 'modifie_le', maintenant_());
+      magMaj_(OBJ_ONGLET, OBJ_ENTETES, l._ligne, 'modifie_par', ctx.id);
+    } else camFeuille_(OBJ_ONGLET, OBJ_ENTETES).appendRow([code, mois, String(Math.round(obj)), String(defi), src, maintenant_(), ctx.id]);
+    journal_(ctx, 'objectif', code + ' ' + mois + ' : ' + Math.round(obj) + ' gal, défi ' + defi + ' %');
+  } finally { lock.releaseLock(); }
+  var r = objBureau_({ mois: mois }); r.msg = 'Objectif enregistré.'; return r;
 }
