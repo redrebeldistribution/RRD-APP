@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.52';
+var MOBILE_VERSION = 'm1.53';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -2892,7 +2892,7 @@ var RHC = { nom: 'RH Candidatures', entetes: ['id', 'recu_le', 'poste_id', 'post
 var RHE = { nom: 'RH Employés', entetes: ['id', 'cree_le', 'par', 'nom', 'prenom', 'telephone', 'email', 'poste', 'affectation', 'date_embauche', 'statut', 'date_depart', 'motif_depart', 'contact_urgence',
   'salaire', 'devise', 'periodicite', 'accueil', 'candidature_id', 'notes', 'modifie_le', 'modifie_par'] };
 var RHD = { nom: 'RH Dossier', entetes: ['id', 'le', 'par', 'employe_id', 'type', 'date', 'debut', 'fin', 'detail', 'fichier_id', 'fichier_nom', 'annule'] };
-var RH_GENRES = ['Pompiste-caissier(ère)', 'Chauffeur de camion-citerne', 'Aide-chauffeur', 'Gérant(e) de station', 'Bureau / comptabilité', 'Entretien / mécanique', 'Autre'];
+var RH_GENRES = ['Pompiste-caissier(ère)', 'Chauffeur de camion-citerne', 'Aide-chauffeur', 'Gérant(e) de station', 'Bureau / comptabilité', 'Entretien / mécanique', 'Magasinier(ère)', 'Agent(e) administratif(ve) et service client', 'Commercial(e) – ventes aux entreprises', 'Superviseur(e) des opérations', 'Autre'];   // même liste que le site (src-site/build.js, GENRES)
 var RH_STATUTS_C = ['nouvelle', 'présélection', 'entretien', 'retenue', 'embauchée', 'refusée', 'archivée'];
 var RH_STATUTS_E = ['actif', 'en congé', 'suspendu', 'parti'];
 var RH_EVENEMENTS = ['embauche', 'affectation', 'formation', 'félicitation', 'avertissement', 'retard', 'absence', 'congé', 'maladie', 'salaire', 'document', 'note', 'sortie'];
