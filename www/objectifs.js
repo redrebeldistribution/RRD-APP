@@ -5,10 +5,19 @@
 function objCarte() {
   var o = S.init && S.init.objectif;
   if (!o || o.date !== dateRapport() || !(o.cible > 0)) return '';
-  var ok = o.vendu >= o.cible, pct = Math.min(100, Math.round(o.vendu / o.cible * 100));
-  var src = o.source === 'compteur' ? 'd\'après le compteur' + (o.heure ? ' de ' + esc(o.heure) : '') : o.source === 'rapport' ? 'd\'après le rapport' : 'pas encore de chiffre aujourd\'hui (photo du compteur ou rapport)';
-  return '<div class="card" style="margin:10px 0"><div class="row"><div><b>🎯 Objectif du jour : ' + fmt(o.cible) + ' gal</b><div class="mut">Vendu : ' + fmt(o.vendu) + ' gal · ' + src + '</div></div>' +
-    '<div style="text-align:right">' + (ok ? '<b style="color:var(--ok)">Atteint ✓</b>' : '<b>Il manque ' + fmt(o.manque) + ' gal</b>') + '</div></div>' +
+  // 1.44.1 : les ventes de la caisse comptent ; celles de ce téléphone pas encore reçues par le bureau s'ajoutent tout de suite (même hors ligne)
+  var vendu = Number(o.vendu) || 0, source = o.source, heure = o.heure;
+  if (o.autre !== undefined && typeof venteOn === 'function' && venteOn() && typeof vtDuJour === 'function') {
+    var j = vtDuJour(VT.liste || [], o.date), vu = {}, caisse = Number(o.caisse) || 0;
+    (o.cids || []).forEach(function (c) { vu[c] = true; });
+    j.ventes.forEach(function (r) { var g = Number(r.gallons) || 0; if (!vu[r.cid] && !j.signalees[r.cid]) caisse += g; else if (vu[r.cid] && j.signalees[r.cid]) caisse -= g; });
+    var autre = Number(o.autre) || 0;
+    if (caisse > autre) { vendu = Math.round(caisse); source = 'caisse'; heure = ''; } else { vendu = autre; source = o.autre_source; heure = o.autre_heure; }
+  }
+  var manque = Math.max(0, o.cible - vendu), ok = vendu >= o.cible, pct = Math.min(100, Math.round(vendu / o.cible * 100));
+  var src = source === 'caisse' ? 'd\'après la caisse' : source === 'compteur' ? 'd\'après le compteur' + (heure ? ' de ' + esc(heure) : '') : source === 'rapport' ? 'd\'après le rapport' : 'pas encore de chiffre aujourd\'hui (vente, photo du compteur ou rapport)';
+  return '<div class="card" style="margin:10px 0"><div class="row"><div><b>🎯 Objectif du jour : ' + fmt(o.cible) + ' gal</b><div class="mut">Vendu : ' + fmt(vendu) + ' gal · ' + src + '</div></div>' +
+    '<div style="text-align:right">' + (ok ? '<b style="color:var(--ok)">Atteint ✓</b>' : '<b>Il manque ' + fmt(manque) + ' gal</b>') + '</div></div>' +
     '<div style="background:var(--sec);border-radius:6px;height:10px;margin-top:8px;overflow:hidden"><div style="height:10px;width:' + pct + '%;background:' + (ok ? 'var(--ok)' : 'var(--warn)') + '"></div></div></div>';
 }
 

@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.53';
+var MOBILE_VERSION = 'm1.54';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -3587,14 +3587,40 @@ function objVendu_(code, date, rapports) {
   if (lu !== null && dernier !== null && lu >= dernier && lu - dernier < 3000) return { vendu: Math.round(g + lu - dernier), source: 'compteur', heure: heure };
   return { vendu: Math.round(g), source: duJour.length ? 'rapport' : '' };
 }
+/** m1.54 : gallons des ventes de la caisse du jour (onglet « Ventes (pilote) »). Une vente signalée fausse par la station n'est pas comptée ;
+ * pour TST, seulement les essais depuis la dernière saisie du code. Rend aussi les identifiants, pour que le téléphone ajoute ses ventes pas encore reçues. */
+function objCaisse_(code, date) {
+  var sh = ss_().getSheetByName(VENTE_ONGLET), out = { gal: 0, cids: [] };
+  if (!sh || sh.getLastRow() < 2) return out;
+  var n = sh.getLastRow(), from = Math.max(2, n - 4999), v = sh.getRange(from, 1, n - from + 1, 12).getValues(), faux = {};
+  v.forEach(function (r) { if (String(r[7]) === 'erreur' && String(r[1]) === code) faux[String(r[8])] = true; });
+  v.forEach(function (r) {
+    if (String(r[7]) !== 'vente' || String(r[1]) !== code || faux[String(r[0])]) return;
+    var d = r[2] instanceof Date ? Utilities.formatDate(r[2], TZ, 'yyyy-MM-dd') : String(r[2] || '').slice(0, 10);
+    if (d !== date || tstAvant_(code, r[11])) return;
+    var g = Number(r[4]); if (!(g > 0)) return;
+    out.gal += g; out.cids.push(String(r[0]));
+  });
+  out.gal = Math.round(out.gal * 100) / 100;
+  return out;
+}
+/** Vendu du jour : le plus grand des deux — compteur ou rapport, ou ventes de la caisse. */
+function objVenduTout_(code, date, rapports) {
+  var v = objVendu_(code, date, rapports), c = { gal: 0, cids: [] };
+  try { c = objCaisse_(code, date); } catch (e) { console.error(e && e.stack || e); }
+  var r = c.gal > v.vendu ? { vendu: Math.round(c.gal), source: 'caisse', heure: '' } : { vendu: v.vendu, source: v.source, heure: v.heure || '' };
+  r.autre = v.vendu; r.autre_source = v.source; r.autre_heure = v.heure || ''; r.caisse = c.gal; r.cids = c.cids;
+  return r;
+}
 /** Pour le téléphone de la station : seulement le chiffre du jour. */
 function objPourStation_(code, date, rapports) {
   try {
     var mois = date.slice(0, 7), reg = objReglage_(objLire_(), code, mois);
     if (!reg) return null;
     var jour = objCalendrier_(code, mois, reg, objPoids_(rapports, date)).filter(function (x) { return x.date === date; })[0];
-    var v = objVendu_(code, date, rapports);
-    return { date: date, cible: jour.cible, vendu: v.vendu, manque: Math.max(0, jour.cible - v.vendu), source: v.source, heure: v.heure || '' };
+    var v = objVenduTout_(code, date, rapports);
+    return { date: date, cible: jour.cible, vendu: v.vendu, manque: Math.max(0, jour.cible - v.vendu), source: v.source, heure: v.heure,
+      autre: v.autre, autre_source: v.autre_source, autre_heure: v.autre_heure, caisse: v.caisse, cids: v.cids };
   } catch (e) { console.error(e && e.stack || e); return null; }
 }
 
@@ -3609,7 +3635,7 @@ function objBureau_(p) {
     var ref = mois === auj.slice(0, 7) ? auj : (mois < auj.slice(0, 7) ? objJoursDuMois_(mois).slice(-1)[0] : mois + '-01');
     var cal = objCalendrier_(code, mois, reg, objPoids_(rs, ref)), vendus = 0;
     rs.forEach(function (r) { var d = iso(r.date_rapport); if (d.slice(0, 7) !== mois || d === auj) return; var x = num(r.closing_meter) - num(r.opening_meter); if (x > 0 && x < 5000) vendus += x; });
-    var vj = mois === auj.slice(0, 7) ? objVendu_(code, auj, rs) : null;
+    var vj = mois === auj.slice(0, 7) ? objVenduTout_(code, auj, rs) : null;
     if (vj) vendus += vj.vendu;
     var attendu = 0; cal.forEach(function (x) { if (x.date < auj) attendu += x.part_reelle; });
     var j = cal.filter(function (x) { return x.date === auj; })[0];
