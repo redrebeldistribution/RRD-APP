@@ -82,7 +82,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="objectifs.js?v=2"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.45.0';
+var VERSION_APP = '1.46.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -96,6 +96,7 @@ var CHAMPS_DEFAUT = [
   { k: 'other_cash_in', label: 'Autres entrées d\'argent', money: true },
   { k: 'generator_fuel', label: 'Carburant génératrice', money: true },
   { k: 'withdrawals', label: 'Prélèvements', money: true },
+  { k: 'transfers_paid', label: 'Transferts payés', money: true },
   { k: 'other_expenses', label: 'Autres dépenses', money: true },
   { k: 'gas_received', label: 'Gaz reçu aujourd\'hui (gal)' }
 ];
@@ -586,6 +587,8 @@ function ecranFormulaire(msgErr) {
     }
     if (f.k === 'closing_meter') h += '<div class="note">Gallons vendus : <b id="gal">—</b></div>';
     if (f.k === 'bank_deposit' && !argentOn()) h += '<div class="mut" id="depHtg"></div>';
+    if (f.k === 'other_cash_in') h += '<label for="f_other_cash_in_detail">D\'où vient cet argent ? (obligatoire s\'il y a un montant)</label><input id="f_other_cash_in_detail" value="' + esc(V.other_cash_in_detail || '') + '">';
+    if (f.k === 'transfers_paid') h += '<div class="mut">Argent de la caisse remis aux clients venus chercher un transfert. Pour plusieurs transferts, écrivez-les avec + (ex. 1788+2862).</div>';
     if (f.k === 'other_expenses') h += '<label for="f_other_expenses_detail">Détail des autres dépenses</label><input id="f_other_expenses_detail" value="' + esc(V.other_expenses_detail || '') + '">';
   });
   h += '<label for="f_notes">Notes (facultatif)</label><textarea id="f_notes">' + esc(V.notes || '') + '</textarea>' +
@@ -600,6 +603,7 @@ function lireChamps() {
   V.confirme_codes = [];
   champs().forEach(function (f) { var el = $('f_' + f.k); if (el) V[f.k] = el.value.trim(); });
   V.other_expenses_detail = (($('f_other_expenses_detail') || {}).value || '').trim();
+  V.other_cash_in_detail = (($('f_other_cash_in_detail') || {}).value || '').trim();
   V.notes = (($('f_notes') || {}).value || '').trim();
   if ($('f_photo_gal')) V.photo_galerie = $('f_photo_gal').value.replace(/\s+/g, ' ').trim();
   V.employes_service = (($('f_employes_service') || {}).value || '').trim();
@@ -653,6 +657,7 @@ function verifier() {
   if (!err.length && nb(V.closing_meter) < nb(V.opening_meter)) err.push('Le compteur de fermeture doit être plus grand ou égal au compteur d\'ouverture.');
   if (!err.length && nb(V.closing_meter) - nb(V.opening_meter) > 5000) err.push('Plus de 5 000 gallons vendus : vérifiez les compteurs.');
   if (!err.length && nb(V.other_expenses) > 0 && !V.other_expenses_detail) err.push('Autres dépenses : écrivez le détail.');
+  if (!err.length && nb(V.other_cash_in) > 0 && !V.other_cash_in_detail) err.push('Autres entrées d\'argent : écrivez d\'où vient l\'argent.');
   if (argentOn()) {
     if (V.remis_bureau !== '' && (nb(V.remis_bureau) === null || nb(V.remis_bureau) < 0)) err.push('Remis au bureau : « ' + V.remis_bureau + ' » n\'est pas un nombre valide.');
     else if (nb(V.remis_bureau) > 0 && !V.remis_bureau_a) err.push('Remis au bureau : écrivez le nom de la personne du bureau qui a reçu l\'argent.');
@@ -680,7 +685,7 @@ function controlesLocaux() {
     var base = (nb(V.starting_cash) || 0) + (nb(V.other_cash_in) || 0);
     var gros = champs().filter(function (x) {
       if (!x.money || x.k === 'starting_cash') return false;
-      return nb(V[x.k]) > ((x.k === 'counted_cash' || x.k === 'bank_deposit') ? base + c.montant : c.montant);
+      return nb(V[x.k]) > ((x.k === 'counted_cash' || x.k === 'bank_deposit' || x.k === 'transfers_paid') ? base + c.montant : c.montant);
     });
     if (gros.length) out.push({ code: 'MONTANT', msg: gros.map(function (x) { return x.label + ' ' + f(nb(V[x.k])); }).join(', ') + ' : montant beaucoup trop grand pour cette station. Un seul montant par case : additionnez les transferts (ex. 1788+2862).' });
     var g = nb(V.closing_meter) - nb(V.opening_meter);
@@ -714,6 +719,7 @@ function resume() {
     h += '<tr><td>' + esc(f.label) + '</td><td class="n"><b>' + fmt(nb(V[f.k])) + '</b>' + (f.money ? ' <span class="unit">' + DEV + '</span>' : '') + '</td></tr>';
     if (f.k === 'closing_meter') h += '<tr><td>Gallons vendus</td><td class="n"><b>' + fmt(nb(V.closing_meter) - nb(V.opening_meter)) + '</b></td></tr>';
   });
+  if (V.other_cash_in_detail) h += '<tr><td>D\'où viennent les autres entrées</td><td class="n">' + esc(V.other_cash_in_detail) + '</td></tr>';
   if (V.other_expenses_detail) h += '<tr><td>Détail dépenses</td><td class="n">' + esc(V.other_expenses_detail) + '</td></tr>';
   if (argentOn()) {
     if (nb(V.remis_bureau) > 0) h += '<tr><td>Remis au bureau</td><td class="n"><b>' + fmt(nb(V.remis_bureau)) + '</b> <span class="unit">' + DEV + '</span><br>reçu par ' + esc(V.remis_bureau_a) + '</td></tr>';
@@ -1939,13 +1945,13 @@ function cleGroupe(r) {
 }
 function nomStation2(c) { var s = (G.data.stations || []).filter(function (x) { return x.code === c; })[0]; return s ? s.nom : nomStation(c); }
 function sommes(rs) {
-  var t = { n: rs.length, gal: 0, ventes: 0, sansPrix: 0, autres: 0, depot: 0, gen: 0, prel: 0, dep: 0, ecart: 0, manq: 0, exc: 0, recu: 0 };
+  var t = { n: rs.length, gal: 0, ventes: 0, sansPrix: 0, autres: 0, depot: 0, gen: 0, prel: 0, trans: 0, dep: 0, ecart: 0, manq: 0, exc: 0, recu: 0 };
   rs.forEach(function (r) {
     var v = function (k) { return Number(r[k]) || 0; };
-    t.gal += v('gallons'); t.autres += v('other_cash_in'); t.depot += v('bank_deposit'); t.gen += v('generator_fuel'); t.prel += v('withdrawals'); t.dep += v('other_expenses'); t.recu += v('gas_received');
+    t.gal += v('gallons'); t.autres += v('other_cash_in'); t.depot += v('bank_deposit'); t.gen += v('generator_fuel'); t.prel += v('withdrawals'); t.trans += v('transfers_paid'); t.dep += v('other_expenses'); t.recu += v('gas_received');
     if (r.ecart === null || r.ecart === undefined) t.sansPrix++; else { t.ventes += v('ventes_attendues'); t.ecart += v('ecart'); if (r.ecart <= -1) t.manq += r.ecart; if (r.ecart >= 1) t.exc += r.ecart; }
   });
-  t.depenses = t.gen + t.prel + t.dep; t.entrees = t.ventes + t.autres;
+  t.depenses = t.gen + t.prel + t.trans + t.dep; t.entrees = t.ventes + t.autres;
   Object.keys(t).forEach(function (k) { t[k] = Math.round(t[k] * 100) / 100; });
   return t;
 }
@@ -1982,8 +1988,8 @@ function rendreAnalyse() {
     ligne('Prix moyen', t.ventes && t.gal ? fmt(Math.round(t.ventes / sommes(rs.filter(function (r) { return r.ecart !== null && r.ecart !== undefined; })).gal * 100) / 100) + ' /gal' : '—') +
     ligne('Gaz reçu', fmt(t.recu) + ' gal') + '</table></div>' +
     '<div class="card"><b>Argent entré</b><table>' + ligne('Ventes attendues (gallons × prix)', m(t.ventes)) + ligne('Autres entrées d\'argent', m(t.autres)) + ligne('Total entrées', m(t.entrees), true) + '</table></div>' +
-    '<div class="card"><b>Argent sorti de la caisse</b><table>' + ligne('Dépôts en banque', m(t.depot)) + ligne('Carburant génératrice', m(t.gen)) + ligne('Prélèvements', m(t.prel)) + ligne('Autres dépenses (transferts, etc.)', m(t.dep)) +
-    ligne('Total dépenses (sans les dépôts)', m(t.depenses), true) + '</table></div>' +
+    '<div class="card"><b>Argent sorti de la caisse</b><table>' + ligne('Dépôts en banque', m(t.depot)) + ligne('Carburant génératrice', m(t.gen)) + ligne('Prélèvements', m(t.prel)) + ligne('Transferts payés', m(t.trans)) + ligne('Autres dépenses', m(t.dep)) +
+    ligne('Total sorties (sans les dépôts)', m(t.depenses), true) + '</table></div>' +
     '<div class="card"><b>Caisse</b><table>' + ligne('Écart net', badgeEcart(t.ecart)) + ligne('Total des manquants', '<span style="color:var(--bad)">' + m(t.manq) + '</span>') + ligne('Total des excédents', m(t.exc)) + '</table>' +
     (t.sansPrix ? '<div class="mut">⚠️ ' + t.sansPrix + ' rapport(s) sans prix : pas compris dans les ventes ni l\'écart.</div>' : '') + '</div>';
   // ---- Par groupe + graphique
@@ -2012,10 +2018,10 @@ function rendreAnalyse() {
     if (manquants.length) h += '<div class="card"><b>Rapports manquants (' + manquants.length + ')</b><div class="mut">' + manquants.slice(0, 40).map(function (x) { return esc(nomStation2(x.station)) + ' ' + dfr(x.date); }).join(' · ') + (manquants.length > 40 ? ' …' : '') + '</div></div>';
   }
   // ---- Dépenses détaillées
-  var deps = rs.filter(function (r) { return (Number(r.other_expenses) || 0) + (Number(r.generator_fuel) || 0) + (Number(r.withdrawals) || 0) > 0; });
+  var deps = rs.filter(function (r) { return (Number(r.other_expenses) || 0) + (Number(r.generator_fuel) || 0) + (Number(r.withdrawals) || 0) + (Number(r.transfers_paid) || 0) + (Number(r.other_cash_in) || 0) > 0; });
   if (deps.length) {
-    h += '<details class="card"><summary><b>Détail des dépenses (' + deps.length + ' rapports)</b></summary><table style="font-size:13px">' + deps.map(function (r) {
-      var parts = []; if (Number(r.generator_fuel)) parts.push('génératrice ' + m(r.generator_fuel)); if (Number(r.withdrawals)) parts.push('prélèvement ' + m(r.withdrawals)); if (Number(r.other_expenses)) parts.push('autres ' + m(r.other_expenses) + (r.other_expenses_detail ? ' : ' + r.other_expenses_detail : ''));
+    h += '<details class="card"><summary><b>Détail des dépenses et autres entrées (' + deps.length + ' rapports)</b></summary><table style="font-size:13px">' + deps.map(function (r) {
+      var parts = []; if (Number(r.generator_fuel)) parts.push('génératrice ' + m(r.generator_fuel)); if (Number(r.withdrawals)) parts.push('prélèvement ' + m(r.withdrawals)); if (Number(r.transfers_paid)) parts.push('transferts payés ' + m(r.transfers_paid)); if (Number(r.other_cash_in)) parts.push('autres entrées ' + m(r.other_cash_in) + (r.other_cash_in_detail ? ' : ' + r.other_cash_in_detail : '')); if (Number(r.other_expenses)) parts.push('autres ' + m(r.other_expenses) + (r.other_expenses_detail ? ' : ' + r.other_expenses_detail : ''));
       return '<tr><td>' + dfr(r.date) + '<div class="mut">' + esc(nomStation2(r.station)) + '</div></td><td>' + esc(parts.join(' · ')) + '</td></tr>'; }).join('') + '</table></details>';
   }
   h += '<div style="margin:14px 0"><button class="sec" onclick="exporterCsv()">⬇️ Exporter en fichier Excel (CSV)</button></div>';
@@ -2025,7 +2031,7 @@ function ouvrirG(ref) { T.retour = 'analyse'; ouvrir(ref); }
 function exporterCsv() {
   var rs = filtrer(G.data.rapports);
   var cols = [['ref', 'Référence'], ['station', 'Station'], ['date', 'Date'], ['periode_libelle', 'Équipe'], ['employes_service', 'Employés'], ['opening_meter', 'Compteur ouverture'], ['closing_meter', 'Compteur fermeture'], ['gallons', 'Gallons'], ['prix', 'Prix/gal'],
-    ['ventes_attendues', 'Ventes attendues'], ['starting_cash', 'Solde initial'], ['other_cash_in', 'Autres entrées'], ['bank_deposit', 'Dépôt banque'], ['generator_fuel', 'Génératrice'], ['withdrawals', 'Prélèvements'], ['other_expenses', 'Autres dépenses'], ['other_expenses_detail', 'Détail dépenses'],
+    ['ventes_attendues', 'Ventes attendues'], ['starting_cash', 'Solde initial'], ['other_cash_in', 'Autres entrées'], ['other_cash_in_detail', 'Détail autres entrées'], ['bank_deposit', 'Dépôt banque'], ['generator_fuel', 'Génératrice'], ['withdrawals', 'Prélèvements'], ['transfers_paid', 'Transferts payés'], ['other_expenses', 'Autres dépenses'], ['other_expenses_detail', 'Détail dépenses'],
     ['caisse_attendue', 'Caisse attendue'], ['counted_cash', 'Caisse comptée'], ['ecart', 'Écart'], ['gas_received', 'Gaz reçu (gal)'], ['notes', 'Notes'], ['annule', 'Annulé'], ['corrections', 'Corrections']];
   var q = function (v) { v = v === null || v === undefined ? '' : String(v); return /[;"\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
   var csv = '﻿' + cols.map(function (c) { return c[1]; }).join(';') + '\n' + rs.map(function (r) {
@@ -2090,7 +2096,7 @@ function plage(n) {
 function totauxPeriode(l) {
   var ok = l.filter(function (r) { return !r.annule; }), annules = l.length - ok.length;
   var cles = [['gallons', 'Gallons vendus', 0], ['ventes_attendues', 'Ventes attendues', 1], ['bank_deposit', 'Dépôts en banque', 1], ['other_cash_in', 'Autres entrées', 1],
-    ['generator_fuel', 'Carburant génératrice', 1], ['withdrawals', 'Prélèvements', 1], ['other_expenses', 'Autres dépenses', 1], ['ecart', 'Écart de caisse', 1], ['gas_received', 'Gaz reçu (gal)', 0]];
+    ['generator_fuel', 'Carburant génératrice', 1], ['withdrawals', 'Prélèvements', 1], ['transfers_paid', 'Transferts payés', 1], ['other_expenses', 'Autres dépenses', 1], ['ecart', 'Écart de caisse', 1], ['gas_received', 'Gaz reçu (gal)', 0]];
   var somme = function (liste, k) { return liste.reduce(function (t, r) { return t + (Number(r[k]) || 0); }, 0); };
   var sansPrix = ok.filter(function (r) { return r.ecart === null || r.ecart === undefined; }).length;
   var jours = {}; ok.forEach(function (r) { jours[r.date] = 1; });

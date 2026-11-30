@@ -100,8 +100,9 @@ function dsrCalculs(r, prixHT) {
   var depart = dsrNum(r.starting_cash), compte = dsrNum(r.counted_cash);
   var depot = dsrNum(r.bank_deposit), autresEntrees = dsrNum(r.other_cash_in);
   var carburant = dsrNum(r.generator_fuel), prelev = dsrNum(r.withdrawals), autresDep = dsrNum(r.other_expenses);
+  var transPayes = dsrNum(r.transfers_paid);   // m1.57 : argent remis aux clients des transferts
   // Argent encaissé pour les ventes = ce qui est sorti de la caisse + ce qui reste − ce qui y était − autres entrées
-  var ventesCashHT = compte - depart + depot + prelev + carburant + autresDep - autresEntrees;
+  var ventesCashHT = compte - depart + depot + prelev + transPayes + carburant + autresDep - autresEntrees;
   var k = DSR_FACTEUR_HTG;
   var prixHTG = prixHT * k;
   var totalHTG = Math.round(gallons * prixHTG * 100) / 100;
@@ -111,10 +112,10 @@ function dsrCalculs(r, prixHT) {
     cashHTG: cashHTG,
     ouvHTG: depart * k, ferHTG: compte * k,
     depensesHTG: (carburant + autresDep) * k,
-    transfertsHTG: (depot + prelev) * k,
+    transfertsHTG: (depot + prelev + transPayes) * k,
     totalHTG: totalHTG,
     ecartHTG: Math.round((totalHTG - cashHTG) * 100) / 100,  // > 0 : manque ou vente à crédit
-    carburant: carburant, autresDep: autresDep, depot: depot, prelev: prelev
+    carburant: carburant, autresDep: autresDep, depot: depot, prelev: prelev, transPayes: transPayes, autresEntrees: autresEntrees
   };
 }
 
@@ -124,6 +125,7 @@ function dsrCategories(r, c) {
   if (c.autresDep) dep.push('Other' + (r.other_expenses_detail ? ': ' + String(r.other_expenses_detail) : ''));
   if (c.depot) tr.push('Bank deposit (Unibank)');
   if (c.prelev) tr.push('Withdrawal (Prélèvement)');
+  if (c.transPayes) tr.push('Transfer payouts');
   return { depenses: dep.join('; '), transferts: tr.join('; ') };
 }
 
@@ -145,6 +147,7 @@ function dsrNote(r, c, prix, ligneRapports, photoUrl) {
       ' HTG vs cash accounted ' + c.cashHTG + ' HTG → difference ' + c.ecartHTG + ' HTG.'
   ];
   if (per) p.splice(1, 0, (per === 'AM' ? 'Morning shift (AM)' : 'Evening shift (PM)') + ' report.');
+  if (c.autresEntrees) p.push('Other cash in: ' + c.autresEntrees + ' HTD' + (r.other_cash_in_detail ? ' (' + String(r.other_cash_in_detail) + ')' : '') + '.');
   if (r.employes_service) p.push('Staff on duty: ' + String(r.employes_service) + '.');
   if (r.notes) p.push('Employee note: ' + String(r.notes));
   if (!photoUrl) p.push('No photo attached.');

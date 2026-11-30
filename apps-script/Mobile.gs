@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.56';
+var MOBILE_VERSION = 'm1.57';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -485,6 +485,7 @@ function envoyerMobile_(app, p) {
       opening_meter: v.opening_meter, closing_meter: v.closing_meter, gallons: v.gallons, starting_cash: v.starting_cash, counted_cash: v.counted_cash,
       bank_deposit: v.bank_deposit, other_cash_in: v.other_cash_in, generator_fuel: v.generator_fuel, withdrawals: v.withdrawals,
       other_expenses: v.other_expenses, other_expenses_detail: v.other_expenses_detail, notes: notes, photo_id: photoId,
+      transfers_paid: v.transfers_paid, other_cash_in_detail: v.other_cash_in_detail,   // m1.57
       chat_instance: 'app:' + String(app.ligne.code_activation), gas_received: v.gas_received, periode: attendue, employes_service: noms.join(', ')
     });
     journal_(app, 'rapport-app', ref + ' ' + (attendue || 'journée') + (dv.differe ? ' (différé)' : '') + ' (ligne ' + ligne + ')');
@@ -531,7 +532,7 @@ function trop_(v, plafond, val) {
   var base = (Number(val('starting_cash')) || 0) + (Number(val('other_cash_in')) || 0);
   return FIELDS.filter(function (x) {
     if (!x.money || x.k === 'starting_cash') return false;
-    var lim = (x.k === 'counted_cash' || x.k === 'bank_deposit') ? base + plafond : plafond;
+    var lim = (x.k === 'counted_cash' || x.k === 'bank_deposit' || x.k === 'transfers_paid') ? base + plafond : plafond;
     return Number(val(x.k)) > lim;
   });
 }
@@ -696,7 +697,7 @@ function initDirection_(app) {
     stations: stations_().filter(function (s) { return estVrai_(s.actif); }).map(function (s) { return { code: s.code, nom: s.nom }; }),
     aujourdhui: dateRapport(),
     champs: [{ k: 'employes_service', label: 'Employé(s) de service', texte: true }].concat(FIELDS)
-      .concat([{ k: 'other_expenses_detail', label: 'Détail autres dépenses', texte: true }, { k: 'notes', label: 'Notes', texte: true }])
+      .concat([{ k: 'other_cash_in_detail', label: 'Détail autres entrées', texte: true }, { k: 'other_expenses_detail', label: 'Détail autres dépenses', texte: true }, { k: 'notes', label: 'Notes', texte: true }])
   };
 }
 

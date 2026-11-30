@@ -21,7 +21,8 @@ var SHEETS = {
     name: 'Rapports', headers: ['ref', 'station', 'date_rapport', 'soumis_le', 'employe_id', 'employe', 'username',
       'opening_meter', 'closing_meter', 'gallons', 'starting_cash', 'counted_cash', 'bank_deposit', 'other_cash_in',
       'generator_fuel', 'withdrawals', 'other_expenses', 'other_expenses_detail', 'notes', 'photo_id', 'chat_instance', 'gas_received',
-      'periode', 'annule_le', 'annule_par', 'annule_par_id', 'motif_annulation', 'employes_service']
+      'periode', 'annule_le', 'annule_par', 'annule_par_id', 'motif_annulation', 'employes_service',
+      'transfers_paid', 'other_cash_in_detail']   // m1.57 : colonnes ajoutées à la fin (propriétaire, 30/11/2026)
   },
   CORR: { name: 'Corrections', headers: ['id', 'ref', 'champ', 'ancienne_valeur', 'nouvelle_valeur', 'motif', 'editeur_id', 'editeur', 'role', 'horodatage'] },
   JOURNAL: { name: 'Journal', headers: ['horodatage', 'telegram_id', 'nom', 'action', 'detail'] }
@@ -42,10 +43,11 @@ var FIELDS = [
   { k: 'other_cash_in', label: 'Autres entrées d\'argent', money: true },
   { k: 'generator_fuel', label: 'Carburant génératrice', money: true },
   { k: 'withdrawals', label: 'Prélèvements', money: true },
+  { k: 'transfers_paid', label: 'Transferts payés', money: true },   // m1.57 : argent remis aux clients des transferts (sort de la caisse)
   { k: 'other_expenses', label: 'Autres dépenses', money: true },
   { k: 'gas_received', label: 'Gaz reçu aujourd\'hui (gal)' }
 ];
-var TEXT_FIELDS = ['other_expenses_detail', 'notes', 'employes_service'];
+var TEXT_FIELDS = ['other_expenses_detail', 'other_cash_in_detail', 'notes', 'employes_service'];
 var CORRIGEABLES = FIELDS.map(function (f) { return f.k; }).concat(TEXT_FIELDS);
 
 /* ============================ Pages ============================ */
@@ -233,6 +235,7 @@ function recuEmploye_(r) {
     soumis_le: String(r.soumis_le), employe: r.employe, gallons: arrondi(num(r.closing_meter) - num(r.opening_meter)) };
   FIELDS.forEach(function (f) { o[f.k] = r[f.k] === '' ? '' : num(r[f.k]); });
   o.other_expenses_detail = String(r.other_expenses_detail || '');
+  o.other_cash_in_detail = String(r.other_cash_in_detail || '');
   o.notes = String(r.notes || '');
   o.employes_service = String(r.employes_service || '');
   return o;
@@ -261,6 +264,8 @@ function validerRapport(p) {
     if (v.closing_meter < v.opening_meter) err.push('Le compteur de fermeture doit être plus grand ou égal au compteur d\'ouverture.');
     if (v.closing_meter - v.opening_meter > 5000) err.push('Plus de 5 000 gallons vendus : vérifiez les compteurs.');
     if (v.other_expenses > 0 && !v.other_expenses_detail) err.push('Autres dépenses : écrivez le détail.');
+    // m1.57 : l'explication n'est exigée que des applications qui ont la case (un rapport en attente d'une ancienne version passe quand même)
+    if (v.other_cash_in > 0 && !v.other_cash_in_detail && p.other_cash_in_detail !== undefined) err.push('Autres entrées d\'argent : écrivez d\'où vient l\'argent.');
   }
   v.gallons = err.length ? 0 : arrondi(v.closing_meter - v.opening_meter);
   return { valeurs: v, erreurs: err };
@@ -300,7 +305,7 @@ function prixPour(prixRows, station, date) {
 function calculsDirection(r, prix) {
   var g = arrondi(num(r.closing_meter) - num(r.opening_meter));
   var ventes = prix ? arrondi(g * prix.prix) : null;
-  var sorties = num(r.bank_deposit) + num(r.generator_fuel) + num(r.withdrawals) + num(r.other_expenses);
+  var sorties = num(r.bank_deposit) + num(r.generator_fuel) + num(r.withdrawals) + num(r.transfers_paid) + num(r.other_expenses);
   var attendu = prix ? arrondi(num(r.starting_cash) + ventes + num(r.other_cash_in) - sorties) : null;
   return {
     gallons: g, prix: prix ? prix.prix : null, prix_date: prix ? prix.date : null,
