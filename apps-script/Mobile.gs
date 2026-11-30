@@ -14,7 +14,9 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.55';
+var MOBILE_VERSION = 'm1.56';
+/* m1.56 (propriétaire 30/11/2026) : tests de recrutement en ligne sur redrebel.us/test/ (fichier « Tests » à ajouter au projet).
+ * Les questions et les bonnes réponses restent dans l'onglet privé « RH Tests – Banque », jamais dans ce code public. */
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -133,6 +135,7 @@ function apiMobile_(action, b) {
     if (action === 'demandeLivraison') return ok_(demandeLivraison_(b.payload || {}));   // m1.47 : site, demande de livraison en vrac
     if (action === 'postes') return ok_(postesPublic_());                                // m1.47 : site, offres d'emploi
     if (action === 'candidature') return ok_(candidature_(b.payload || {}));             // m1.47 : site, candidature (CV facultatif)
+    if (action === 'test') return ok_(testPublic_(b.payload || {}));                     // m1.56 : site, test de recrutement (lien personnel, fichier Tests)
     var app = appareil_(b.jeton);
     var payload = b.payload || {};
     switch (action) {
@@ -733,6 +736,12 @@ function direction_(app, sous, p) {
     case 'rhEvenementAnnuler': exiger_(ctx, ['management']); return rhEvenementAnnuler_(ctx, p);
     case 'rhDossier': exiger_(ctx, ['management', 'accounting']); return rhDossier_(ctx, p);
     case 'rhFichier': exiger_(ctx, ['management', 'accounting']); return rhFichier_(p);
+    case 'rhTestCreer': exiger_(ctx, ['management']); return rhTestCreer_(ctx, p);           // m1.56 : tests en ligne (fichier Tests)
+    case 'rhTest': exiger_(ctx, ['management', 'accounting']); return rhTest_(ctx, p);
+    case 'rhTestNoter': exiger_(ctx, ['management']); return rhTestNoter_(ctx, p);
+    case 'rhTestAnnuler': exiger_(ctx, ['management']); return rhTestAnnuler_(ctx, p);
+    case 'rhTestPhoto': exiger_(ctx, ['management', 'accounting']); return rhTestPhoto_(p);
+    case 'rhTestBanque': exiger_(ctx, ['management']); return rhTestBanque_(ctx, p);
     default: throw new UserError('Action inconnue.');
   }
 }
@@ -3014,6 +3023,8 @@ function rhBureau_(ctx) {
       .concat(camions_().filter(function (c) { return c.actif && c.code !== CAM_TEST; }).map(function (c) { return { code: 'CAM:' + c.code, nom: '🚚 ' + c.nom }; })).concat([{ code: 'BUREAU', nom: 'Bureau' }]),
     postes: rhLire_(RHP).reverse(),
     candidatures: rhLire_(RHC).reverse().map(function (c) { c.a_cv = !!c.cv_id; delete c.cv_id; return c; }),
+    tests: testsResume_(ctx), banque_tests: testBanqueEtat_(), test_profils: TEST_PROFILS,   // m1.56 : tests en ligne (fichier Tests)
+    test_parties: Object.keys(TEST_PARTIES).map(function (k) { return { code: k, titre: TEST_PARTIES[k].titre + (TEST_PARTIES[k].sans_ecrit ? ' (questions seulement)' : ''), minutes: TEST_PARTIES[k].minutes }; }),
     employes: emp.map(function (e) {
       var ev = parEmp[e.id] || [], conge = ev.filter(function (d) { return (d.type === 'congé' || d.type === 'maladie') && d.debut && d.debut <= auj && (!d.fin || d.fin >= auj); })[0];
       e.affectation_nom = noms[e.affectation] || e.affectation; e.nb_dossier = ev.length; e.en_conge = conge ? (conge.fin ? 'jusqu\'au ' + jFr_(conge.fin) : 'oui') : '';
