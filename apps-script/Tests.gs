@@ -23,13 +23,13 @@ var RHB = { nom: 'RH Tests – Banque', entetes: ['partie', 'groupe', 'id', 'typ
 /* Parties du test. « source » = lettre de partie dans la banque. Cq = service client, questions à choix seulement (poste de bureau).
  * seuils = [fort, acceptable] en part du maximum (guide de correction de la direction). */
 var TEST_PARTIES = {
-  A: { source: 'A', titre: 'Résolution de problèmes', minutes: 20, seuils: [0.75, 0.5] },
+  A: { source: 'A', titre: 'Résolution de problèmes', minutes: 15, seuils: [0.75, 0.5] },
   B: { source: 'B', titre: 'Style de travail', minutes: 10 },
   C: { source: 'C', titre: 'Service client', minutes: 25, seuils: [0.8, 0.6] },
-  Cq: { source: 'C', titre: 'Service client', minutes: 15, seuils: [0.85, 0.6], sans_ecrit: true },
+  Cq: { source: 'C', titre: 'Service client', minutes: 8, seuils: [0.85, 0.6], sans_ecrit: true },
   D: { source: 'D', titre: 'Marketing', minutes: 30, seuils: [0.77, 0.58] },
-  E: { source: 'E', titre: 'Bureau et comptabilité', minutes: 15, seuils: [0.85, 0.6], calculatrice: true },
-  F: { source: 'F', titre: 'Gérant de station', minutes: 25, seuils: [0.78, 0.56], calculatrice: true }
+  E: { source: 'E', titre: 'Bureau et comptabilité', minutes: 10, seuils: [0.85, 0.6], calculatrice: true },
+  F: { source: 'F', titre: 'Gérant de station', minutes: 20, seuils: [0.78, 0.56], calculatrice: true }
 };
 var TEST_PROFILS = [['Bureau / comptabilité', ['A', 'B', 'E', 'Cq']], ['Service client', ['A', 'B', 'C']], ['Marketing', ['A', 'B', 'D']], ['Gérant(e) de station', ['A', 'B', 'F']]];
 var TEST_VALIDITE_H = 48;            // heures pour commencer après la création du lien
