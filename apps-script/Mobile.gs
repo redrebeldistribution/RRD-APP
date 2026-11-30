@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.55';
+var MOBILE_VERSION = 'm1.56';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -115,8 +115,10 @@ function installerMobile() {
 function doPost(e) {
   var rep;
   try {
-    var b = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var b = JSON.parse((e && e.postData && e.postData.contents) || '{}'), t0 = Date.now();
     rep = apiMobile_(String(b.action || ''), b);
+    var ms = Date.now() - t0;   // m1.56 : les demandes lentes sont notées (Exécutions › Journaux) pour mesurer avant/après
+    if (ms > 3000) console.log('lent ' + String(b.action || '') + (b.sous_action ? '/' + b.sous_action : '') + ' ' + ms + ' ms');
   } catch (err) {
     console.error(err && err.stack || err);
     rep = { ok: false, erreur: 'Requête invalide.' };
@@ -243,6 +245,7 @@ function enregistrerFormation_(ligne, b, code) {
   // m1.49 (propriétaire, 29/11/2026) : le code de formation s'ouvre aussi dans la version web, comme les codes de station.
   var r = enregistrerPartage_(ligne, b, 'formation', code, MAX_APPAREILS_FORMATION);
   TST_DEPUIS_ = Date.now(); PropertiesService.getScriptProperties().setProperty('TST_DEPUIS', String(TST_DEPUIS_));   // m1.45 : on repart de zéro
+  rapEffOublier_();   // m1.56
   journal_({ id: 'APP', nom: 'Appareil ' + code }, 'formation-zero', maintenant_());
   return { jeton: r.jeton, station: { code: st.code, nom: st.nom }, fonctions: fonctionsDe_(ligne, st.code) };
 }
@@ -287,10 +290,39 @@ function agentsTransfertsSeuls_() {
   } catch (e) { return []; }
 }
 
+/* m1.56 (préparer 40 stations) : retrouver le téléphone sans relire tout l'onglet « Appareils » à chaque demande.
+ * La mémoire garde seulement « jeton → numéro de ligne » ; la ligne elle-même est relue à chaque fois (actif, station, fonctions
+ * sont donc toujours à jour). Si la ligne ne porte plus ce jeton (code libéré, lignes déplacées), on relit tout l'onglet comme avant. */
+function appLigneRapide_(jeton) {
+  try {
+    var n = Number(CacheService.getScriptCache().get('jt:' + jeton));
+    if (!(n > 1)) return null;
+    var sh = sh_(APPAREILS), nc = sh.getLastColumn();
+    if (n > sh.getLastRow()) return null;
+    var v = sh.getRange(1, 1, 1, nc).getValues()[0].map(String), r = sh.getRange(n, 1, 1, nc).getValues()[0], o = { _ligne: n };
+    v.forEach(function (k, j) { o[k] = r[j]; });
+    return String(o.jeton) === jeton ? o : null;
+  } catch (e) { return null; }
+}
+function appLigneLente_(jeton) {
+  var a = lire_(APPAREILS).filter(function (x) { return String(x.jeton) === jeton; })[0] || null;
+  if (a) try { CacheService.getScriptCache().put('jt:' + jeton, String(a._ligne), 21600); } catch (e) { }
+  return a;
+}
+/** « dernier_contact » : écrit au plus une fois toutes les 10 minutes par téléphone (une écriture dans la feuille coûte cher). */
+function appContact_(a) {
+  try {
+    var c = CacheService.getScriptCache(), k = 'dc:' + a._ligne + ':' + String(a.jeton).slice(0, 8);
+    if (c.get(k)) return;
+    majCellule_(APPAREILS, a._ligne, 'dernier_contact', maintenant_());
+    c.put(k, '1', 600);
+  } catch (e) { }
+}
+
 function appareil_(jeton) {
   jeton = String(jeton || '').trim();
   if (!jeton) throw new UserError('Téléphone pas encore enregistré.', 'NON_ENREGISTRE');
-  var a = lire_(APPAREILS).filter(function (x) { return String(x.jeton) === jeton; })[0];
+  var a = appLigneRapide_(jeton) || appLigneLente_(jeton);
   if (!a) throw new UserError('Ce téléphone n\'est plus enregistré. Demandez un nouveau code à la direction.', 'NON_ENREGISTRE');
   if (!estVrai_(a.actif)) throw new UserError('Ce téléphone a été désactivé par la direction.', 'DESACTIVE');
   var role = roleAppareil_(a.station);
@@ -299,12 +331,12 @@ function appareil_(jeton) {
   var mg = role === 'magasin' ? magDe_(a.station) : null;
   if (role === 'magasin' && !mg) throw new UserError('Ce magasin n\'existe pas.', 'DESACTIVE');
   if (role) {
-    try { majCellule_(APPAREILS, a._ligne, 'dernier_contact', maintenant_()); } catch (e) { }
+    appContact_(a);
     return { ligne: a, station: null, role: role, camion: cam, magasin: mg, id: 'APP-' + String(a.code_activation), nom: String(a.nom || a.note || a.code_activation), username: 'app' };
   }
   var st = stations_().filter(function (s) { return String(s.code) === String(a.station).trim() && estVrai_(s.actif); })[0];
   if (!st) throw new UserError('Station inactive.', 'DESACTIVE');
-  try { majCellule_(APPAREILS, a._ligne, 'dernier_contact', maintenant_()); } catch (e) { }
+  appContact_(a);
   return { ligne: a, station: st, id: 'APP-' + String(a.code_activation), nom: 'Téléphone ' + st.code, fonctions: fonctionsDe_(a, st.code) };
 }
 
@@ -1291,9 +1323,14 @@ function messagesStation_(app) {
   var code = msgCode_(app), du = msgJour_(-2), au = msgJour_(14);
   if (!code) throw new UserError('Réservé au téléphone d\'une station ou d\'un camion.', 'FORBIDDEN');
   var miennes = {}; repLire_().forEach(function (r) { if (r.station === code && !tstAvant_(code, r.recu_le)) miennes[r.msg_id] = r.texte; });   // la dernière réponse de cette station à chaque message
-  var l = msgLire_().filter(function (m) { return m.actif && msgPour_(m, code) && m.date >= du && m.date <= au; })
+  var tousMsg = msgLire_();
+  var l = tousMsg.filter(function (m) { return m.actif && msgPour_(m, code) && m.date >= du && m.date <= au; })
     .map(function (m) { return { id: m.id, date: m.date, heure: m.heure, type: m.type, texte: m.texte, pousse: m.pousse_a.indexOf(code) >= 0, reponse: miennes[m.id] || '' }; });
-  try { majColonne_(APPAREILS, app.ligne._ligne, 'msg_vu_le', maintenant_()); } catch (e) { }   // ce téléphone a maintenant ces messages : inutile de les lui pousser
+  // Ce téléphone a maintenant ces messages : inutile de les lui pousser. m1.56 : on n'écrit que s'il y a un message plus récent que la
+  // dernière fois (le relais ne pousse qu'aux téléphones dont « msg_vu_le » est plus ancien que le message) ou si rien n'est encore noté.
+  var vu = app.ligne.msg_vu_le ? phTexte_(app.ligne.msg_vu_le) : '';
+  var nouveau = !vu || tousMsg.some(function (m) { return msgPour_(m, code) && m.cree_le > vu; });
+  if (nouveau) try { majColonne_(APPAREILS, app.ligne._ligne, 'msg_vu_le', maintenant_()); } catch (e) { }
   return { date: msgJour_(0), messages: l };
 }
 

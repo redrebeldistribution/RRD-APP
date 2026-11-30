@@ -82,7 +82,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="objectifs.js?v=2"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.44.2';
+var VERSION_APP = '1.45.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -760,12 +760,17 @@ function ecranRecu(r, nouveau) {
 function voir(ref) { tous().then(function (l) { var r = l.filter(function (x) { return x.ref === ref; })[0]; if (r) ecranRecu(r); }); }
 
 /* ======================= Synchronisation ======================= */
-function synchroniser(manuel) {
+/* 1.45.0 (préparer 40 stations) : les données de départ (« init », la demande la plus lourde) sont relues au plus toutes les 10 minutes
+ * par le minuteur, ou après 2 minutes quand l'application revient à l'écran ; « Envoyer / actualiser » relit toujours.
+ * Les rapports en attente partent quand même toutes les 2 minutes. */
+function synchroniser(manuel, ageMax) {
   if (S.sync || !CFG.get('jeton', '') || CFG.get('role', '')) return;
   S.sync = true; majNet('envoi…');
-  var arret = false;
-  api('init').then(function (d) {
-    S.en_ligne = true; S.init = d; CFG.set('init', d); CFG.set('init_le', maintenant()); CFG.set('champs', d.champs); CFG.set('noms', d.noms_connus || []);
+  var arret = false, age = Date.now() - (Number(CFG.get('init_ms', 0)) || 0);
+  var lire = manuel || !S.init || age > (ageMax || 10 * 60000) || age < 0;
+  (lire ? api('init') : Promise.resolve(null)).then(function (d) {
+    if (!d) return;
+    S.en_ligne = true; S.init = d; CFG.set('init', d); CFG.set('init_le', maintenant()); CFG.set('init_ms', Date.now()); CFG.set('champs', d.champs); CFG.set('noms', d.noms_connus || []);
     if (d.station) CFG.set('station', d.station);
     var avant = JSON.stringify(CFG.get('fonctions', null));
     if (Array.isArray(d.fonctions)) CFG.set('fonctions', d.fonctions);
@@ -785,6 +790,7 @@ function synchroniser(manuel) {
             S.en_ligne = true;
             if (d.recu && d.recu.ref !== r.ref) r.ref_serveur = d.recu.ref;
             r.statut = 'envoye'; r.recu_le = d.recu ? d.recu.soumis_le : maintenant(); r.photo = r.photo ? 'envoyée' : '';
+            if (!lire) CFG.set('init_ms', 0);   // un rapport vient de partir : relire les données de départ au prochain passage
             return sauver(r);
           }, function (e) {
             if (e.reseau || e.code === 'CONFIG' || e.code === 'SERVEUR') { S.en_ligne = false; arret = true; return; }
@@ -2971,9 +2977,9 @@ function basculer(code, actif) {
 }
 
 /* ======================= Démarrage ======================= */
-window.addEventListener('online', function () { synchroniser(); phEnvoyer(); });
-document.addEventListener('visibilitychange', function () { if (!document.hidden) synchroniser(); });
-setInterval(function () { synchroniser(); }, 2 * 60 * 1000);
+window.addEventListener('online', function () { synchroniser(false, 2 * 60000); phEnvoyer(); });
+document.addEventListener('visibilitychange', function () { if (!document.hidden) synchroniser(false, 2 * 60000); });
+setTimeout(function () { setInterval(function () { synchroniser(); }, 2 * 60 * 1000); }, Math.floor(Math.random() * 60000));   // décalage au hasard : les téléphones n'appellent pas tous à la même seconde
 S.init = CFG.get('init', null);
 majNet('○ hors ligne');
 /* ======================= Mises à jour automatiques ======================= */
