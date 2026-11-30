@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.54';
+var MOBILE_VERSION = 'm1.55';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -2172,6 +2172,27 @@ function dmsTexte_(v, max) {
   var s = String(v === undefined || v === null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').replace(/^ | $/g, '').slice(0, max);
   return /^[=+\-@]/.test(s) ? '’' + s : s;   // jamais de formule dans la feuille
 }
+/* m1.55 (propriétaire 30/11/2026) : un courriel à info@redrebel.us pour chaque nouveau formulaire du site
+ * (ouvrir une station, livraison en vrac, candidature). Texte simple ; « Répondre » va à la personne si elle a donné un courriel ;
+ * le CV est joint. Un échec d'envoi n'empêche jamais d'enregistrer la demande (il est noté dans le journal d'exécution). */
+var SITE_COURRIEL = 'info@redrebel.us';
+var SITE_LANGUES = { fr: 'français', ht: 'créole', en: 'anglais' };
+function siteCourriel_(sujet, lignes, replyTo, pieces) {
+  try {
+    var corps = lignes.filter(function (l) { return l && l[1] !== undefined && l[1] !== null && String(l[1]).trim() !== ''; })
+      .map(function (l) { return l[0] + ' : ' + String(l[1]).replace(/\r/g, '').replace(/^\u2019/, ''); }).join('\n');
+    var o = { to: SITE_COURRIEL, subject: String(sujet).replace(/[\r\n]+/g, ' ').slice(0, 180), name: 'Site redrebel.us',
+      body: corps + '\n\n—\nEnregistré dans la feuille privée et visible dans l\'application RRD (tableau de bord de la direction).\nCe courriel est envoyé automatiquement à chaque nouveau formulaire du site.' };
+    if (replyTo && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(replyTo)) o.replyTo = replyTo;
+    if (pieces && pieces.length) o.attachments = pieces;
+    MailApp.sendEmail(o);
+  } catch (e) { console.error('courriel du site : ' + (e && e.stack || e)); }
+}
+/** À lancer une fois dans l'éditeur (le propriétaire accepte l'autorisation « envoyer des courriels ») : envoie un courriel d'essai. */
+function testerCourrielSite() {
+  siteCourriel_('Essai — courriels des formulaires du site', [['Message', 'Essai : les nouveaux formulaires du site arriveront ici.'], ['Envoyé le', maintenant_()]]);
+  return 'Courriel d\'essai envoyé à ' + SITE_COURRIEL;
+}
 function demandeStation_(p) {
   if (String(p.site || '').trim()) return { recu: true };   // champ caché rempli : robot, on ne garde rien
   var nom = dmsTexte_(p.nom, 80), tel = dmsTexte_(p.telephone, 30), mail = dmsTexte_(p.email, 80), ville = dmsTexte_(p.ville, 80), msg = dmsTexte_(p.message, 1000);
@@ -2191,8 +2212,12 @@ function demandeStation_(p) {
       var le = r[1] instanceof Date ? Utilities.formatDate(r[1], TZ, 'yyyy-MM-dd HH:mm:ss') : String(r[1]);
       if (String(r[3]) === tel && String(r[5]) === ville && le.slice(0, 13) === maintenant_().slice(0, 13)) deja = true;
     });
-    if (!deja) sh.appendRow(['DS-' + Utilities.formatDate(new Date(), TZ, 'yyMMdd-HHmmss') + '-' + Math.floor(Math.random() * 90 + 10), maintenant_(), nom, tel, mail, ville, terrain, delai, msg, langue, 'nouvelle', '', '', '']);
+    var idDs = 'DS-' + Utilities.formatDate(new Date(), TZ, 'yyMMdd-HHmmss') + '-' + Math.floor(Math.random() * 90 + 10);
+    if (!deja) sh.appendRow([idDs, maintenant_(), nom, tel, mail, ville, terrain, delai, msg, langue, 'nouvelle', '', '', '']);
   } finally { lock.releaseLock(); }
+  if (!deja) siteCourriel_('Site — demande pour ouvrir une station : ' + nom + ' (' + idDs + ')',
+    [['Demande', idDs], ['Reçue le', maintenant_()], ['Nom', nom], ['Téléphone', tel], ['Courriel', mail], ['Ville', ville], ['Terrain', terrain], ['Délai', delai], ['Langue du site', SITE_LANGUES[langue]], ['Message', '\n' + msg],
+     ['Dans l\'application', 'Tableau de bord › 📝 Demandes']], mail);
   return { recu: true };
 }
 function demandesListe_() {
@@ -2861,8 +2886,12 @@ function demandeLivraison_(p) {
       var le = r[1] instanceof Date ? Utilities.formatDate(r[1], TZ, 'yyyy-MM-dd HH:mm:ss') : String(r[1]);
       if (String(r[4]) === tel && String(r[6]) === zone && le.slice(0, 13) === maintenant_().slice(0, 13)) deja = true;
     });
-    if (!deja) sh.appendRow(['DL-' + Utilities.formatDate(new Date(), TZ, 'yyMMdd-HHmmss') + '-' + Math.floor(Math.random() * 90 + 10), maintenant_(), nom, ent, tel, mail, zone, genre, gal, freq, msg, langue, 'nouvelle', '', '', '']);
+    var idDl = 'DL-' + Utilities.formatDate(new Date(), TZ, 'yyMMdd-HHmmss') + '-' + Math.floor(Math.random() * 90 + 10);
+    if (!deja) sh.appendRow([idDl, maintenant_(), nom, ent, tel, mail, zone, genre, gal, freq, msg, langue, 'nouvelle', '', '', '']);
   } finally { lock.releaseLock(); }
+  if (!deja) siteCourriel_('Site — demande de livraison en vrac : ' + (ent || nom) + ' (' + idDl + ')',
+    [['Demande', idDl], ['Reçue le', maintenant_()], ['Nom', nom], ['Entreprise', ent], ['Téléphone', tel], ['Courriel', mail], ['Zone', zone], ['Type de client', genre], ['Gallons', gal], ['Fréquence', freq], ['Langue du site', SITE_LANGUES[langue]], ['Message', msg ? '\n' + msg : ''],
+     ['Dans l\'application', 'Tableau de bord › demandes de livraison']], mail);
   return { recu: true };
 }
 function livListe_() {
@@ -2964,6 +2993,12 @@ function candidature_(p) {
     rhAjouter_(RHC, { id: id, recu_le: maintenant_(), poste_id: poste ? poste.id : '', poste: titre, nom: nom, telephone: tel, email: mail, zone: zone, experience: exp, permis: permis, disponible: dispo,
       message: msg, langue: langue, cv_id: cv[0], cv_nom: cv[1], accord: 'oui ' + maintenant_(), statut: 'nouvelle', source: 'site redrebel.us' });
   } finally { lock.releaseLock(); }
+  var pj = [];
+  try { if (cv[0]) pj.push(DriveApp.getFileById(cv[0]).getBlob()); } catch (e) { console.error(e && e.stack || e); }
+  siteCourriel_('Site — candidature : ' + titre + ' — ' + nom + ' (' + id + ')',
+    [['Candidature', id], ['Reçue le', maintenant_()], ['Poste', titre], ['Nom', nom], ['Téléphone', tel], ['Courriel', mail], ['Habite', zone], ['Permis de conduire', permis], ['Disponible à partir de', dispo],
+     ['Expérience', exp ? '\n' + exp : ''], ['Message', msg ? '\n' + msg : ''], ['CV', cv[0] ? 'joint (' + cv[1] + ')' : 'aucun'], ['Langue du site', SITE_LANGUES[langue]],
+     ['Dans l\'application', 'Tableau de bord › 👥 RH']], mail, pj);
   return { recu: true };
 }
 
