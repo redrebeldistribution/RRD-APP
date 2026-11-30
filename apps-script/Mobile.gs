@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.49';
+var MOBILE_VERSION = 'm1.50';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -152,6 +152,8 @@ function apiMobile_(action, b) {
       case 'vote': return ok_(vote_(app, payload));
       case 'accordPhoto': return ok_(accordPhoto_(app, payload));
       case 'vente': return ok_(venteMobile_(app, payload));
+      case 'magasin': return ok_(magasin_(app, payload));          // m1.50 : téléphone du magasin
+      case 'equipement': return ok_(equipement_(app, payload));    // m1.50 : station ou camion (essai : TST et camion test)
       case 'dir': return ok_(direction_(app, String(b.sous_action || ''), payload));
       default: throw new UserError('Action inconnue.');
     }
@@ -183,6 +185,12 @@ function enregistrerAppareil_(b) {
     // Les identifiants sont séparés par « | » (identifiant de l'app + identifiant fixe du téléphone) : un seul en commun suffit.
     var role = roleAppareil_(ligne.station);
     if (role === 'management' || role === 'accounting') return enregistrerPartage_(ligne, b, role, code);
+    if (role === 'magasin') {   // m1.50 : magasin de Carrefour (téléphone + un navigateur) ; magasin test : plusieurs appareils
+      var mg = magDe_(ligne.station);
+      if (!mg) throw new UserError('Le magasin de ce code n\'existe pas.', 'CODE');
+      var rmg = enregistrerPartage_(ligne, { appareil_id: b.appareil_id, modele: (b.web ? 'WEB ' : '') + String(b.modele || '') }, 'magasin', code, mg === MAG_TEST ? MAX_APPAREILS_FORMATION : MAX_APPAREILS_STATION);
+      return { jeton: rmg.jeton, role: 'magasin', nom: MAG_LIEUX[mg], magasin: { code: mg, nom: MAG_LIEUX[mg], test: mg === MAG_TEST } };
+    }
     if (role === 'camion') {
       var cam = camDe_(ligne.station);
       if (!cam) throw new UserError('Le camion de ce code n\'existe pas ou est inactif.', 'CODE');
@@ -264,7 +272,7 @@ function enregistrerPartage_(ligne, b, role, code, max) {
 /** DIRECTION / COMPTA = tableau de bord ; « TR:CODE » = agent de transfert sans station (transferts seulement). */
 function roleAppareil_(station) {
   station = String(station).trim().toUpperCase();
-  return ROLES_APPAREIL[station] || (station.indexOf('TR:') === 0 ? 'transferts' : station.indexOf('CAM:') === 0 ? 'camion' : '');
+  return ROLES_APPAREIL[station] || (station.indexOf('TR:') === 0 ? 'transferts' : station.indexOf('CAM:') === 0 ? 'camion' : station.indexOf('MAG:') === 0 ? 'magasin' : '');
 }
 
 /** Agents de transfert actifs qui ne sont pas des stations du rapport de fermeture : ils reçoivent un code « transferts seulement ». */
@@ -288,9 +296,11 @@ function appareil_(jeton) {
   var role = roleAppareil_(a.station);
   var cam = role === 'camion' ? camDe_(a.station) : null;
   if (role === 'camion' && !cam) throw new UserError('Ce camion n\'existe pas ou est inactif.', 'DESACTIVE');
+  var mg = role === 'magasin' ? magDe_(a.station) : null;
+  if (role === 'magasin' && !mg) throw new UserError('Ce magasin n\'existe pas.', 'DESACTIVE');
   if (role) {
     try { majCellule_(APPAREILS, a._ligne, 'dernier_contact', maintenant_()); } catch (e) { }
-    return { ligne: a, station: null, role: role, camion: cam, id: 'APP-' + String(a.code_activation), nom: String(a.nom || a.note || a.code_activation), username: 'app' };
+    return { ligne: a, station: null, role: role, camion: cam, magasin: mg, id: 'APP-' + String(a.code_activation), nom: String(a.nom || a.note || a.code_activation), username: 'app' };
   }
   var st = stations_().filter(function (s) { return String(s.code) === String(a.station).trim() && estVrai_(s.actif); })[0];
   if (!st) throw new UserError('Station inactive.', 'DESACTIVE');
@@ -303,6 +313,7 @@ function appareil_(jeton) {
 function initMobile_(app) {
   if (app.role === 'transferts') return { version: MOBILE_VERSION, mode: 'transferts', utilisateur: { id: app.id, nom: app.nom, role: app.role } };
   if (app.role === 'camion') return camInit_(app);
+  if (app.role === 'magasin') return magInit_(app);
   if (app.role) return initDirection_(app);
   var st = app.station, date = dateRapport();
   var tous = rapportsEffectifs_().filter(function (r) { return String(r.station) === st.code && !estAnnule(r); });
@@ -330,6 +341,7 @@ function initMobile_(app) {
   base.prerempli = prerempliPour(date, jour, base.periodes[0]);
   base.plafonds = plafonds_(tous);
   base.fonctions = app.fonctions;   // m1.48 : ce que ce téléphone peut faire
+  base.equipement = magEquipOuvert_(String(st.code)) ? 1 : 0;   // m1.50 : écran Équipement (essai : TST)
   base.vente_pilote = aFonction_(app, 'vente') ? 1 : 0;   // le téléphone n'envoie ses ventes que si 1
   if (base.vente_pilote) {   // m1.41 (propriétaire 27/11 : c'est une caisse) : le prix du bureau, pour montrer le total au client et rendre la monnaie
     var pv = prixPour(lire_(SHEETS.PRIX), String(st.code), date);
@@ -657,7 +669,7 @@ function initDirection_(app) {
 
 /** Fonctions du tableau de bord (Code.gs), avec l'identité du téléphone de la direction. */
 function direction_(app, sous, p) {
-  if (!app.role || app.role === 'transferts' || app.role === 'camion') throw new UserError('Accès réservé à la direction.', 'FORBIDDEN');
+  if (!app.role || app.role === 'transferts' || app.role === 'camion' || app.role === 'magasin') throw new UserError('Accès réservé à la direction.', 'FORBIDDEN');
   var ctx = { id: app.id, nom: app.nom, username: 'app', role: app.role };
   switch (sous) {
     case 'rapports': return listeRapports_(ctx, p);
@@ -681,6 +693,8 @@ function direction_(app, sous, p) {
     case 'messageAjouter': exiger_(ctx, ['management']); return messageAjouter_(ctx, p);
     case 'messageSupprimer': exiger_(ctx, ['management']); return messageSupprimer_(ctx, p);
     case 'stock': exiger_(ctx, ['management', 'accounting']); return stockEstime_();
+    case 'magasin': exiger_(ctx, ['management', 'accounting']); return magBureau_(p);
+    case 'magasinPhoto': exiger_(ctx, ['management', 'accounting']); return magVoirPhoto_('', p);
     case 'stockRegler': exiger_(ctx, ['management']); return stockRegler_(ctx, p);
     case 'camion': exiger_(ctx, ['management', 'accounting']); return camListe_(p);
     case 'camClient': exiger_(ctx, ['management', 'accounting']); return camClient_(ctx, p);
@@ -721,16 +735,18 @@ function listeAppareils_() {
   noms.DIRECTION = 'Direction'; noms.COMPTA = 'Comptabilité';
   var tr = agentsTransfertsSeuls_(); tr.forEach(function (t) { noms[t.code] = t.nom; });
   var cams = camions_().filter(function (c) { return c.actif; }); cams.forEach(function (c) { noms['CAM:' + c.code] = '🚚 ' + c.nom; });
-  var partage = function (st) { st = String(st).trim().toUpperCase(); return !!ROLES_APPAREIL[st] || st === STATION_FORMATION || st === 'CAM:' + CAM_TEST; };
-  var grand = function (st) { st = String(st).trim().toUpperCase(); return st === STATION_FORMATION || st === 'CAM:' + CAM_TEST; };
+  Object.keys(MAG_LIEUX).forEach(function (k) { noms['MAG:' + k] = '📦 ' + MAG_LIEUX[k]; });
+  var partage = function (st) { st = String(st).trim().toUpperCase(); return !!ROLES_APPAREIL[st] || st === STATION_FORMATION || st === 'CAM:' + CAM_TEST || st.indexOf('MAG:') === 0; };
+  var grand = function (st) { st = String(st).trim().toUpperCase(); return st === STATION_FORMATION || st === 'CAM:' + CAM_TEST || st === 'MAG:' + MAG_TEST; };
   return {
     transferts: tr, camions: cams.map(function (c) { return { code: 'CAM:' + c.code, nom: c.nom }; }),
+    magasins: Object.keys(MAG_LIEUX).map(function (k) { return { code: 'MAG:' + k, nom: MAG_LIEUX[k] }; }),
     stations: stations_().filter(function (s) { return estVrai_(s.actif); }).map(function (s) { return { code: s.code, nom: s.nom }; }),
     appareils: lire_(APPAREILS).map(function (a) {
       return { code: String(a.code_activation), station: String(a.station), station_nom: noms[String(a.station).trim()] || String(a.station),
         actif: estVrai_(a.actif), utilise: !!String(a.jeton || '').trim(), enregistre_le: String(a.enregistre_le || ''),
         partage: partage(a.station), nb: appListe_(a.appareil_id).length,
-        max: grand(a.station) ? MAX_APPAREILS_FORMATION : MAX_APPAREILS_ROLE,
+        max: grand(a.station) ? MAX_APPAREILS_FORMATION : String(a.station).trim().toUpperCase().indexOf('MAG:') === 0 ? MAX_APPAREILS_STATION : MAX_APPAREILS_ROLE,
         dernier_contact: String(a.dernier_contact || ''), nom: String(a.nom || ''), push: !!String(a.push || '').trim(),
         fonctions: roleAppareil_(a.station) ? null : fonctionsDe_(a, String(a.station).trim().toUpperCase()), fonctions_choisies: !!String(a.fonctions || '').trim() };
     })
@@ -740,13 +756,15 @@ function listeAppareils_() {
 function ajouterAppareil_(ctx, p) {
   var station = String(p.station || '').trim().toUpperCase();
   var valides = stations_().filter(function (s) { return estVrai_(s.actif); }).map(function (s) { return String(s.code); }).concat(['DIRECTION', 'COMPTA'])
-    .concat(agentsTransfertsSeuls_().map(function (t) { return t.code; })).concat(camions_().filter(function (c) { return c.actif; }).map(function (c) { return 'CAM:' + c.code; }));
+    .concat(agentsTransfertsSeuls_().map(function (t) { return t.code; })).concat(camions_().filter(function (c) { return c.actif; }).map(function (c) { return 'CAM:' + c.code; }))
+    .concat(Object.keys(MAG_LIEUX).map(function (k) { return 'MAG:' + k; }));
   if (valides.indexOf(station) < 0) throw new UserError('Station inconnue.');
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     var existants = lire_(APPAREILS).map(function (a) { return String(a.code_activation).trim().toUpperCase(); });
-    var prefixe = station === 'DIRECTION' ? 'DIR' : station === 'COMPTA' ? 'CPT' : station.indexOf('CAM:') === 0 ? 'CM' + station.slice(4, 5) : station.replace(/^TR:/, ''), code;
+    var prefixe = station === 'DIRECTION' ? 'DIR' : station === 'COMPTA' ? 'CPT' : station.indexOf('CAM:') === 0 ? 'CM' + station.slice(4, 5) : station.indexOf('MAG:') === 0 ? 'MAG' : station.replace(/^TR:/, ''), code;
     if (station === 'CAM:' + CAM_TEST && existants.indexOf(CAM_CODE_TEST) < 0) code = CAM_CODE_TEST;   // le code du camion de test, toujours le même
+    else if (station === 'MAG:' + MAG_TEST && existants.indexOf(MAG_CODE_TEST) < 0) code = MAG_CODE_TEST;   // m1.50 : le code du magasin test
     else do { code = prefixe + '-' + (1000 + Math.floor(Math.random() * 9000)); } while (existants.indexOf(code) >= 0);
     var fn = roleAppareil_(station) ? '' : fonctionsTexte_(p.fonctions);   // m1.48 : fonctions cochées pour un code de station
     var lg = ajouter_(APPAREILS, { code_activation: code, station: station, actif: 'oui', note: 'créé par ' + ctx.nom + ' le ' + maintenant_(), nom: String(p.nom || '').trim().slice(0, 60) });
@@ -1527,7 +1545,7 @@ function camInit_(app) {
   Object.keys(hist).forEach(function (k) { hist[k] = hist[k].slice(-5).reverse(); });
   var par = camSoldes_(clients, ops.filter(function (o) { return o.camion !== CAM_TEST; })), grp = {};
   camGroupes_(par).forEach(function (g) { if (g.groupe) g.membres.forEach(function (m) { grp[m.cle] = { nom: g.nom, solde: g.solde, nb: g.membres.length }; }); });
-  return { version: MOBILE_VERSION, mode: 'camion', devise: CURRENCY, camion: { code: cam.code, nom: cam.nom, test: test }, date: auj,
+  return { version: MOBILE_VERSION, mode: 'camion', devise: CURRENCY, camion: { code: cam.code, nom: cam.nom, test: test }, date: auj, equipement: magEquipOuvert_('CAM:' + cam.code) ? 1 : 0,
     clients: clients.filter(function (c) { return c.actif && c.id !== CCL_DEFAUT; }).map(function (c) {
       var x = { id: c.id, nom: c.nom, prix: c.prix, solde: par[c.id] ? par[c.id].solde : 0 }, g = grp[c.id];
       if (g && g.nb > 1) { x.groupe = g.nom; x.solde_groupe = g.solde; x.nb_groupe = g.nb; }
@@ -3089,4 +3107,322 @@ function arreterResumeQuotidien() {
   var n = 0;
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'envoyerResumeAuto') { ScriptApp.deleteTrigger(t); n++; } });
   return n + ' déclencheur(s) « envoyerResumeAuto » retiré(s).';
+}
+
+/* ============================ Magasin : pièces et équipements (m1.50, 30/11/2026) ============================
+ * Décision du propriétaire (30/11/2026) : un seul magasin à Carrefour pour les pièces et l'équipement qui bougent ;
+ * l'équipement fixe reste à chaque station. Chaque article a une étiquette (QR ou code-barres), une photo et un endroit.
+ * Tout mouvement est un scan : entrée (achat, avec la facture), sortie vers une station ou un camion (en route jusqu'à ce que
+ * la station confirme), retour, déplacement, comptage, panne, réparé, mis au rebut. Le stock et l'endroit sont recalculés à partir
+ * des mouvements ; rien n'est effacé. La valeur vient de la facture ; sans valeur, l'article est signalé, jamais deviné.
+ * Pour l'essai : code MAG-0001 (« Magasin test »), plusieurs appareils, lié seulement à la station TST et au camion test.
+ */
+var MAG_LIEUX = { CARREFOUR: 'Magasin Carrefour', TEST: 'Magasin test (formation)' };
+var MAG_TEST = 'TEST', MAG_CODE_TEST = 'MAG-0001';
+var MAG_EQUIP_PILOTE = ['TST', 'CAM:TEST'];   // stations et camions qui voient « Équipement » pendant l'essai
+var MAG_ART_ONGLET = 'Magasin articles';
+var MAG_ART_ENTETES = ['id', 'magasin', 'genre', 'nom', 'categorie', 'code_barre', 'unite', 'serie', 'fixe', 'emplacement', 'seuil', 'photo_id', 'cree_le', 'cree_par', 'cid', 'note', 'actif', 'modifie_le', 'modifie_par'];
+var MAG_MV_ONGLET = 'Magasin mouvements';
+var MAG_MV_ENTETES = ['id', 'cid', 'le', 'magasin', 'genre', 'article', 'quantite', 'de', 'vers', 'valeur_unit', 'devise', 'facture_id', 'photo_id', 'lat', 'lon', 'par', 'note', 'statut', 'recu_le', 'recu_par'];
+var MAG_GENRES = ['entree', 'sortie', 'retour', 'deplacement', 'installation', 'comptage', 'panne', 'repare', 'rebut'];
+var MAG_CATEGORIES = ['Pompe', 'Compteur', 'Régulateur', 'Vanne', 'Tuyau / flexible', 'Manomètre', 'Joint', 'Générateur', 'Électricité', 'Balance', 'Outil', 'Pièce de camion', 'Bonbonne GPL', 'Autre'];
+var MAG_DEVISES = ['HTG', 'USD'];
+
+function magDe_(station) {   // « MAG:CARREFOUR » → 'CARREFOUR', ou null
+  var s = String(station || '').trim().toUpperCase();
+  if (s.indexOf('MAG:') !== 0) return null;
+  s = s.slice(4); return MAG_LIEUX[s] ? s : null;
+}
+function magTexte_(v) { return v instanceof Date ? Utilities.formatDate(v, TZ, 'yyyy-MM-dd HH:mm:ss') : String(v === null || v === undefined ? '' : v); }
+function magLire_(nom, entetes) {
+  var sh = camFeuille_(nom, entetes); camEntetes_(sh, entetes);
+  var pr = PropertiesService.getScriptProperties(), cle = 'MAG_TEXTE_' + nom;
+  if (!pr.getProperty(cle)) { sh.getRange(1, 1, sh.getMaxRows(), Math.max(entetes.length, sh.getMaxColumns())).setNumberFormat('@'); pr.setProperty(cle, '1'); }   // codes-barres comme « 0123 » gardés tels quels
+  return camLignes_(sh, entetes.length).map(function (r, i) { var o = { _ligne: i + 2 }; entetes.forEach(function (h, k) { o[h] = magTexte_(r[k]); }); return o; });
+}
+function magMaj_(nom, entetes, ligne, champ, valeur) {
+  var sh = camFeuille_(nom, entetes); camEntetes_(sh, entetes);
+  var j = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String).indexOf(champ);
+  if (j < 0) throw new Error('Colonne manquante : ' + champ);
+  sh.getRange(ligne, j + 1).setValue(valeur);
+}
+function magArticles_() { return magLire_(MAG_ART_ONGLET, MAG_ART_ENTETES); }
+function magMouvements_() { return magLire_(MAG_MV_ONGLET, MAG_MV_ENTETES); }
+function magNum_(v) { var n = phNombre_(v); return n === '' || n === null || n === undefined ? null : Number(n); }
+
+/** Les endroits permis pour un magasin : le magasin lui-même, les stations et les camions (le magasin test : la station et le camion de test). */
+function magLieux_(mag) {
+  var l = [{ code: mag, nom: MAG_LIEUX[mag], genre: 'magasin' }];
+  var test = mag === MAG_TEST;
+  stations_().filter(function (s) { return estVrai_(s.actif) && (test ? String(s.code) === STATION_FORMATION : String(s.code) !== STATION_FORMATION); })
+    .forEach(function (s) { l.push({ code: String(s.code), nom: s.nom, genre: 'station' }); });
+  camions_().filter(function (c) { return c.actif && (test ? c.code === CAM_TEST : c.code !== CAM_TEST); })
+    .forEach(function (c) { l.push({ code: 'CAM:' + c.code, nom: c.nom, genre: 'camion' }); });
+  return l;
+}
+function magDuLieu_(lieu) { return (lieu === STATION_FORMATION || lieu === 'CAM:' + CAM_TEST) ? MAG_TEST : 'CARREFOUR'; }
+
+/** État calculé à partir des mouvements : quantité par endroit, valeur à l'unité (dernière facture), en route, panne. */
+function magCalc_(mag) {
+  var arts = magArticles_().filter(function (a) { return a.magasin === mag && a.actif !== 'non'; });
+  var mvs = magMouvements_().filter(function (m) { return m.magasin === mag; });
+  var par = {};
+  arts.forEach(function (a) { par[a.id] = { a: a, qte: {}, valeur: null, devise: '', facture: false, en_route: [], panne: null, mvs: [] }; });
+  var ajout = function (x, lieu, q) { if (!lieu) return; x.qte[lieu] = Math.round(((x.qte[lieu] || 0) + q) * 1000) / 1000; if (!x.qte[lieu]) delete x.qte[lieu]; };
+  mvs.forEach(function (m) {
+    var x = par[m.article]; if (!x) return;
+    var q = Number(m.quantite) || 0;
+    x.mvs.push(m);
+    if (m.genre === 'entree' || m.genre === 'installation') ajout(x, m.vers, q);
+    else if (m.genre === 'sortie' || m.genre === 'retour' || m.genre === 'deplacement') { ajout(x, m.de, -q); ajout(x, m.vers, q); }
+    else if (m.genre === 'comptage') ajout(x, m.de || mag, q);
+    else if (m.genre === 'rebut') ajout(x, m.de, -q);
+    if ((m.genre === 'entree' || m.genre === 'installation') && m.valeur_unit !== '' && isFinite(Number(m.valeur_unit))) { x.valeur = Number(m.valeur_unit); x.devise = m.devise; x.facture = !!m.facture_id; }
+    if ((m.genre === 'sortie' || m.genre === 'deplacement') && m.statut === 'en_route') x.en_route.push(m);
+    if (m.genre === 'panne') x.panne = m;
+    if (m.genre === 'repare') x.panne = null;
+  });
+  return { arts: arts, par: par, mvs: mvs };
+}
+function magPourTel_(x) {
+  var a = x.a, lieux = Object.keys(x.qte).filter(function (k) { return x.qte[k] > 0; });
+  return { id: a.id, genre: a.genre, nom: a.nom, categorie: a.categorie, code_barre: a.code_barre, unite: a.unite || (a.genre === 'equipement' ? 'unité' : 'pièce'),
+    serie: a.serie, fixe: a.fixe === 'oui', emplacement: a.emplacement, seuil: magNum_(a.seuil), photo_id: a.photo_id, note: a.note,
+    qte: x.qte, lieu: a.genre === 'equipement' ? (lieux[0] || '') : '', valeur: x.valeur, devise: x.devise, facture: x.facture,
+    en_route: x.en_route.map(function (m) { return { id: m.id, vers: m.vers, quantite: Number(m.quantite), le: m.le }; }),
+    panne: x.panne ? { id: x.panne.id, le: x.panne.le, note: x.panne.note, par: x.panne.par, lieu: x.panne.de } : null };
+}
+function magMvPourTel_(m) { return { id: m.id, le: m.le, genre: m.genre, article: m.article, quantite: Number(m.quantite), de: m.de, vers: m.vers, valeur_unit: m.valeur_unit === '' ? null : Number(m.valeur_unit), devise: m.devise, facture_id: m.facture_id, photo_id: m.photo_id, par: m.par, note: m.note, statut: m.statut, recu_le: m.recu_le }; }
+
+function magInit_(app) {
+  var mag = app.magasin, c = magCalc_(mag);
+  return { version: MOBILE_VERSION, mode: 'magasin', magasin: { code: mag, nom: MAG_LIEUX[mag], test: mag === MAG_TEST }, lieux: magLieux_(mag),
+    categories: MAG_CATEGORIES, devises: MAG_DEVISES, articles: c.arts.map(function (a) { return magPourTel_(c.par[a.id]); }),
+    mouvements: c.mvs.slice(-60).reverse().map(magMvPourTel_), aujourdhui: msgJour_(0) };
+}
+
+function magPhoto_(dataUrl, mag, prefixe, max) {
+  var m = String(dataUrl || '').match(/^data:image\/jpeg;base64,(.+)$/);
+  if (!m) return null;
+  var octets = Utilities.base64Decode(m[1]);
+  if (octets.length > (max || 2500000)) throw new UserError('Photo trop lourde.');
+  var d = msgJour_(0), nomF = mag + '_' + prefixe + '_' + Utilities.formatDate(new Date(), TZ, 'yyyyMMdd_HHmmss') + '.jpg';
+  var f = phDossier_({ code: mag, nom: MAG_LIEUX[mag] }, d, 'MG', 'RRD – Magasin (app, privé)').createFile(Utilities.newBlob(octets, 'image/jpeg', nomF));
+  f.setDescription('Magasin (application RRD) — ' + MAG_LIEUX[mag] + ' — ' + prefixe);
+  return f.getId();
+}
+function magCid_(p) { var cid = String(p.cid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60); if (!cid) throw new UserError('Opération sans identifiant.'); return cid; }
+function magNouvelId_(lignes, prefixe) {
+  var max = 0; lignes.forEach(function (l) { var mm = String(l.id || '').match(new RegExp('^' + prefixe + '-(\\d+)$')); if (mm) max = Math.max(max, Number(mm[1])); });
+  return prefixe + '-' + ('0000' + (max + 1)).slice(-5);
+}
+function magAjouterMv_(mag, mvs, o) {
+  var sh = camFeuille_(MAG_MV_ONGLET, MAG_MV_ENTETES);
+  o.id = magNouvelId_(mvs, mag === MAG_TEST ? 'MVT' : 'MV'); o.magasin = mag; o.le = o.le || maintenant_();
+  sh.appendRow(MAG_MV_ENTETES.map(function (h) { return o[h] === undefined || o[h] === null ? '' : o[h]; }));
+  mvs.push(o);
+  return o;
+}
+
+/** Téléphone du magasin : action « magasin ». op = etat | article | mouvement | modifier | photo. */
+function magasin_(app, p) {
+  if (app.role !== 'magasin' || !app.magasin) throw new UserError('Réservé au téléphone du magasin.', 'FORBIDDEN');
+  var mag = app.magasin, op = String(p.op || 'etat');
+  if (op === 'etat') return magInit_(app);
+  if (op === 'photo') return magVoirPhoto_(mag, p);
+  var cid = magCid_(p), lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var arts = magArticles_(), mvs = magMouvements_();
+    var deja = arts.filter(function (a) { return a.cid === cid; })[0] || mvs.filter(function (m) { return m.cid === cid; })[0];
+    if (deja) { var e0 = magInit_(app); e0.deja = true; e0.fait = deja.id; return e0; }
+    var lieux = magLieux_(mag), codesLieux = lieux.map(function (l) { return l.code; });
+    var gps = { lat: magNum_(p.lat), lon: magNum_(p.lon) };
+    var fait = '';
+    if (op === 'article') {
+      var genre = p.genre === 'equipement' ? 'equipement' : 'piece', nom = String(p.nom || '').trim().slice(0, 80);
+      if (!nom) throw new UserError('Écrivez le nom de l\'article.');
+      var code = String(p.code_barre || '').trim().slice(0, 80);
+      if (code && arts.some(function (a) { return a.magasin === mag && a.actif !== 'non' && (a.code_barre.toUpperCase() === code.toUpperCase() || a.id === code.toUpperCase()); })) throw new UserError('Ce code est déjà sur un autre article. Scannez-le pour l\'ouvrir.');
+      var lieu = String(p.lieu || mag).trim().toUpperCase();
+      if (codesLieux.indexOf(lieu) < 0) throw new UserError('Endroit inconnu.');
+      var q = genre === 'equipement' ? 1 : magNum_(p.quantite);
+      if (q === null || q < 0) throw new UserError('Écrivez la quantité qui est là maintenant (0 si aucune).');
+      var photo = magPhoto_(p.photo, mag, 'article');
+      if (!photo) throw new UserError('La photo de l\'article est obligatoire.');
+      var val = magNum_(p.valeur_unit), dev = MAG_DEVISES.indexOf(String(p.devise)) >= 0 ? String(p.devise) : 'HTG';
+      var fact = val !== null ? magPhoto_(p.facture, mag, 'facture') : null;
+      var id = magNouvelId_(arts.filter(function (a) { return a.magasin === mag; }), mag === MAG_TEST ? 'MT' : 'MG');
+      var a = { id: id, magasin: mag, genre: genre, nom: nom, categorie: MAG_CATEGORIES.indexOf(String(p.categorie)) >= 0 ? String(p.categorie) : 'Autre', code_barre: code,
+        unite: String(p.unite || '').trim().slice(0, 20), serie: String(p.serie || '').trim().slice(0, 60), fixe: (genre === 'equipement' && lieu !== mag && p.fixe) ? 'oui' : '',
+        emplacement: String(p.emplacement || '').trim().slice(0, 40), seuil: genre === 'piece' && magNum_(p.seuil) !== null ? magNum_(p.seuil) : '', photo_id: photo,
+        cree_le: maintenant_(), cree_par: app.id, cid: cid, note: String(p.note || '').trim().slice(0, 200), actif: 'oui' };
+      camFeuille_(MAG_ART_ONGLET, MAG_ART_ENTETES).appendRow(MAG_ART_ENTETES.map(function (h) { return a[h] === undefined ? '' : a[h]; }));
+      if (q > 0) magAjouterMv_(mag, mvs, { cid: cid + '-0', genre: lieu === mag ? 'entree' : 'installation', article: id, quantite: q, de: '', vers: lieu,
+        valeur_unit: val === null ? '' : val, devise: val === null ? '' : dev, facture_id: fact || '', lat: gps.lat, lon: gps.lon, par: app.id,
+        note: 'Enregistrement de l\'article (ce qui est là au départ)' + (val === null ? ' — valeur à trouver' : fact ? '' : ' — valeur sans facture'), statut: '' });
+      journal_({ id: app.id, nom: app.nom }, 'magasin-article', id + ' ' + nom);
+      fait = id;
+    } else if (op === 'mouvement') {
+      var g = String(p.genre || '');
+      if (MAG_GENRES.indexOf(g) < 0 || g === 'installation') throw new UserError('Mouvement inconnu.');
+      var art = arts.filter(function (x) { return x.id === String(p.article) && x.magasin === mag && x.actif !== 'non'; })[0];
+      if (!art) throw new UserError('Article introuvable.');
+      var c = magCalc_(mag), x = c.par[art.id], eq = art.genre === 'equipement';
+      var ici = eq ? (Object.keys(x.qte).filter(function (k) { return x.qte[k] > 0; })[0] || '') : mag;
+      var qm = eq ? 1 : magNum_(p.quantite), vers = String(p.vers || '').trim().toUpperCase(), de = String(p.de || '').trim().toUpperCase();
+      var o = { cid: cid, genre: g, article: art.id, quantite: qm, de: '', vers: '', lat: gps.lat, lon: gps.lon, par: app.id, note: String(p.note || '').trim().slice(0, 200), statut: '' };
+      if (g === 'comptage') {
+        if (eq) throw new UserError('Le comptage sert aux pièces. Pour un équipement, scannez-le et choisissez « Déplacer » s\'il n\'est pas au bon endroit.');
+        var compte = magNum_(p.compte); if (compte === null || compte < 0) throw new UserError('Écrivez combien il y en a sur l\'étagère.');
+        var avant = x.qte[mag] || 0; o.de = mag; o.quantite = Math.round((compte - avant) * 1000) / 1000;
+        o.note = 'Compté ' + compte + ' (le système disait ' + avant + ')' + (o.note ? ' — ' + o.note : '');
+      } else if (g === 'panne' || g === 'repare') {
+        if (!eq) throw new UserError('Une panne se signale sur un équipement.');
+        if (g === 'panne' && !p.photo) throw new UserError('Prenez une photo de la panne.');
+        if (g === 'repare' && !x.panne) throw new UserError('Cet équipement n\'est pas signalé en panne.');
+        o.quantite = 0; o.de = ici;
+        o.photo_id = magPhoto_(p.photo, mag, g) || '';
+        if (!o.note) throw new UserError(g === 'panne' ? 'Décrivez la panne.' : 'Écrivez ce qui a été fait.');
+      } else {
+        if (qm === null || !(qm > 0)) throw new UserError('Écrivez la quantité.');
+        if (g === 'entree') {
+          if (eq && ici) throw new UserError('Cet équipement est déjà enregistré (' + ici + '). Pour le faire venir au magasin, choisissez « Retour ».');
+          o.vers = mag;
+          var v = magNum_(p.valeur_unit);
+          if (v !== null) { o.valeur_unit = v; o.devise = MAG_DEVISES.indexOf(String(p.devise)) >= 0 ? String(p.devise) : 'HTG'; o.facture_id = magPhoto_(p.facture, mag, 'facture') || ''; }
+          if (v === null) o.note = (o.note ? o.note + ' — ' : '') + 'valeur à trouver';
+          else if (!o.facture_id) o.note = (o.note ? o.note + ' — ' : '') + 'valeur sans facture';
+        } else if (g === 'sortie') {
+          if (codesLieux.indexOf(vers) < 0 || vers === mag) throw new UserError('Choisissez la station ou le camion qui reçoit.');
+          var dispo = x.qte[mag] || 0;
+          if (qm > dispo) throw new UserError('Le magasin n\'en a que ' + dispo + ' selon les mouvements. Faites un comptage si l\'étagère dit autre chose.');
+          o.de = mag; o.vers = vers; o.statut = 'en_route';
+        } else if (g === 'retour') {
+          var depuis = eq ? ici : de;
+          if (!depuis || depuis === mag || codesLieux.indexOf(depuis) < 0) throw new UserError(eq ? 'Cet équipement est déjà au magasin.' : 'Choisissez d\'où vient la pièce.');
+          if (!eq && qm > (x.qte[depuis] || 0)) throw new UserError('Selon les mouvements, ' + depuis + ' n\'en a que ' + (x.qte[depuis] || 0) + '.');
+          o.de = depuis; o.vers = mag;
+        } else if (g === 'deplacement') {
+          if (!eq) throw new UserError('Pour une pièce, utilisez « Sortie » ou « Retour ».');
+          if (!ici) throw new UserError('On ne sait pas encore où est cet équipement.');
+          if (codesLieux.indexOf(vers) < 0 || vers === ici) throw new UserError('Choisissez le nouvel endroit.');
+          o.de = ici; o.vers = vers; o.statut = vers === mag ? '' : 'en_route';
+        } else if (g === 'rebut') {
+          var dl = eq ? ici : mag;
+          if (!dl || (x.qte[dl] || 0) < qm) throw new UserError('Quantité plus grande que ce qui est là.');
+          if (!o.note) throw new UserError('Écrivez pourquoi il est mis au rebut.');
+          o.de = dl; o.photo_id = magPhoto_(p.photo, mag, 'rebut') || '';
+        }
+      }
+      if (!o.photo_id && p.photo && g !== 'panne' && g !== 'repare' && g !== 'rebut') o.photo_id = magPhoto_(p.photo, mag, g) || '';
+      magAjouterMv_(mag, mvs, o);
+      journal_({ id: app.id, nom: app.nom }, 'magasin-' + g, art.id + ' ' + o.quantite + ' ' + o.de + '→' + o.vers);
+      fait = o.id;
+    } else if (op === 'modifier') {
+      var am = arts.filter(function (x) { return x.id === String(p.article) && x.magasin === mag; })[0];
+      if (!am) throw new UserError('Article introuvable.');
+      var champs = { nom: 80, categorie: 40, code_barre: 80, unite: 20, serie: 60, emplacement: 40, seuil: 10, note: 200 }, ch = [];
+      Object.keys(champs).forEach(function (k) {
+        if (p[k] === undefined) return;
+        var v = String(p[k]).trim().slice(0, champs[k]);
+        if (k === 'nom' && !v) throw new UserError('Le nom ne peut pas être vide.');
+        if (k === 'categorie' && MAG_CATEGORIES.indexOf(v) < 0) v = 'Autre';
+        if (k === 'code_barre' && v && arts.some(function (a) { return a.id !== am.id && a.magasin === mag && a.actif !== 'non' && a.code_barre.toUpperCase() === v.toUpperCase(); })) throw new UserError('Ce code est déjà sur un autre article.');
+        if (k === 'seuil' && v && magNum_(v) === null) throw new UserError('Le seuil doit être un nombre.');
+        if (v !== am[k]) { magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, k, v); ch.push(k); }
+      });
+      if (p.photo) { var np = magPhoto_(p.photo, mag, 'article'); if (np) { magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'photo_id', np); ch.push('photo'); } }
+      if (ch.length) {
+        magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'modifie_le', maintenant_());
+        magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'modifie_par', app.id);
+        magMaj_(MAG_ART_ONGLET, MAG_ART_ENTETES, am._ligne, 'cid', cid);
+        journal_({ id: app.id, nom: app.nom }, 'magasin-modif', am.id + ' : ' + ch.join(', '));
+      }
+      fait = am.id;
+    } else throw new UserError('Opération inconnue.');
+    var e = magInit_(app); e.fait = fait; return e;
+  } finally { lock.releaseLock(); }
+}
+
+function magVoirPhoto_(mag, p) {
+  var id = String(p.id || '');
+  var ok = id && (magArticles_().some(function (a) { return (!mag || a.magasin === mag) && a.photo_id === id; }) ||
+    magMouvements_().some(function (m) { return (!mag || m.magasin === mag) && (m.photo_id === id || m.facture_id === id); }));
+  if (!ok) throw new UserError('Photo introuvable.');
+  var f = DriveApp.getFileById(id);
+  return { nom: f.getName(), photo: 'data:image/jpeg;base64,' + Utilities.base64Encode(f.getBlob().getBytes()) };
+}
+
+/** Station ou camion : « Équipement » (pendant l'essai : la station TST et le camion test seulement). op = liste | recu | panne. */
+function magLieuApp_(app) {
+  if (app.role === 'camion' && app.camion) return 'CAM:' + app.camion.code;
+  return (!app.role && app.station) ? String(app.station.code) : '';
+}
+function magEquipOuvert_(lieu) { return MAG_EQUIP_PILOTE.indexOf(lieu) >= 0; }
+function equipement_(app, p) {
+  var lieu = magLieuApp_(app);
+  if (!lieu || !magEquipOuvert_(lieu)) throw new UserError('L\'écran Équipement n\'est pas encore ouvert pour ce téléphone.', 'FORBIDDEN');
+  var mag = magDuLieu_(lieu), op = String(p.op || 'liste');
+  var liste = function () {
+    var c = magCalc_(mag), noms = {}; magLieux_(mag).forEach(function (l) { noms[l.code] = l.nom; });
+    var ici = c.arts.map(function (a) { return c.par[a.id]; }).filter(function (x) { return (x.qte[lieu] || 0) > 0; }).map(function (x) {
+      var t = magPourTel_(x); t.ici = x.qte[lieu]; delete t.valeur; delete t.devise; delete t.facture; return t; });
+    var arrive = []; c.arts.forEach(function (a) { c.par[a.id].en_route.forEach(function (m) { if (m.vers === lieu) arrive.push({ id: m.id, article: a.id, nom: a.nom, genre: a.genre, quantite: Number(m.quantite), le: m.le, de: noms[m.de] || m.de, photo_id: a.photo_id }); }); });
+    return { lieu: lieu, magasin: MAG_LIEUX[mag], articles: ici, a_recevoir: arrive };
+  };
+  if (op === 'liste') return liste();
+  if (op === 'photo') return magVoirPhoto_(mag, p);
+  var cid = magCid_(p), lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var mvs = magMouvements_();
+    if (mvs.some(function (m) { return m.cid === cid; })) { var l0 = liste(); l0.deja = true; return l0; }
+    if (op === 'recu') {
+      var m = mvs.filter(function (x) { return x.id === String(p.mouvement) && x.magasin === mag; })[0];
+      if (!m || m.vers !== lieu) throw new UserError('Envoi introuvable pour ce téléphone.');
+      if (m.statut !== 'en_route') { var l1 = liste(); l1.deja = true; return l1; }
+      magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'statut', 'recu');
+      magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'recu_le', maintenant_());
+      magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'recu_par', app.id + ' [' + cid + ']');
+      if (String(p.note || '').trim()) magMaj_(MAG_MV_ONGLET, MAG_MV_ENTETES, m._ligne, 'note', (m.note ? m.note + ' — ' : '') + 'À la réception : ' + String(p.note).trim().slice(0, 200));
+      journal_({ id: app.id, nom: app.nom }, 'magasin-recu', m.id + ' ' + m.article + ' → ' + lieu);
+    } else if (op === 'panne') {
+      var arts = magArticles_(), a = arts.filter(function (x) { return x.id === String(p.article) && x.magasin === mag; })[0];
+      var c2 = magCalc_(mag);
+      if (!a || a.genre !== 'equipement' || !((c2.par[a.id] || { qte: {} }).qte[lieu] > 0)) throw new UserError('Cet équipement n\'est pas noté à cet endroit.');
+      var txt = String(p.note || '').trim().slice(0, 300);
+      if (!txt) throw new UserError('Décrivez la panne.');
+      var ph = magPhoto_(p.photo, mag, 'panne');
+      if (!ph) throw new UserError('Prenez une photo de la panne.');
+      magAjouterMv_(mag, mvs, { cid: cid, genre: 'panne', article: a.id, quantite: 0, de: lieu, vers: '', photo_id: ph, lat: magNum_(p.lat), lon: magNum_(p.lon), par: app.id, note: txt, statut: '' });
+      journal_({ id: app.id, nom: app.nom }, 'magasin-panne', a.id + ' à ' + lieu);
+    } else throw new UserError('Opération inconnue.');
+    var l2 = liste(); l2.ok = true; return l2;
+  } finally { lock.releaseLock(); }
+}
+
+/** Direction / comptabilité : vue du magasin (Carrefour ou test). Lecture seule. */
+function magBureau_(p) {
+  var mag = MAG_LIEUX[String(p.magasin || '').toUpperCase()] ? String(p.magasin).toUpperCase() : 'CARREFOUR';
+  var c = magCalc_(mag), lieux = magLieux_(mag), noms = {}; lieux.forEach(function (l) { noms[l.code] = l.nom; });
+  var tot = {}; lieux.forEach(function (l) { tot[l.code] = { code: l.code, nom: l.nom, genre: l.genre, articles: 0, valeurs: {}, sans_valeur: 0 }; });
+  var arts = c.arts.map(function (a) { return magPourTel_(c.par[a.id]); });
+  arts.forEach(function (t) {
+    Object.keys(t.qte).forEach(function (l) {
+      var q = t.qte[l]; if (!(q > 0) || !tot[l]) return;
+      tot[l].articles++;
+      if (t.valeur === null) tot[l].sans_valeur++;
+      else tot[l].valeurs[t.devise] = Math.round(((tot[l].valeurs[t.devise] || 0) + q * t.valeur) * 100) / 100;
+    });
+  });
+  var enRoute = [], pannes = [];
+  arts.forEach(function (t) {
+    t.en_route.forEach(function (m) { enRoute.push({ id: m.id, article: t.id, nom: t.nom, quantite: m.quantite, vers: noms[m.vers] || m.vers, le: m.le }); });
+    if (t.panne) pannes.push({ article: t.id, nom: t.nom, lieu: noms[t.panne.lieu] || t.panne.lieu, le: t.panne.le, note: t.panne.note });
+  });
+  return { magasin: { code: mag, nom: MAG_LIEUX[mag] }, magasins: Object.keys(MAG_LIEUX).map(function (k) { return { code: k, nom: MAG_LIEUX[k] }; }),
+    lieux: lieux.map(function (l) { return tot[l.code]; }), articles: arts, en_route: enRoute, pannes: pannes,
+    sans_valeur: arts.filter(function (t) { return t.valeur === null; }).map(function (t) { return { id: t.id, nom: t.nom }; }),
+    sans_facture: arts.filter(function (t) { return t.valeur !== null && !t.facture; }).map(function (t) { return { id: t.id, nom: t.nom }; }),
+    bas: arts.filter(function (t) { return t.genre === 'piece' && t.seuil !== null && (t.qte[mag] || 0) <= t.seuil; }).map(function (t) { return { id: t.id, nom: t.nom, qte: t.qte[mag] || 0, seuil: t.seuil }; }),
+    mouvements: c.mvs.slice(-100).reverse().map(function (m) { var o = magMvPourTel_(m); o.de_nom = noms[m.de] || m.de; o.vers_nom = noms[m.vers] || m.vers; return o; }), noms: noms };
 }

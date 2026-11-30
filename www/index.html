@@ -65,6 +65,8 @@
 <input type="file" id="regInput" accept="image/*" capture="environment" class="hidden" onchange="regFichier(this, '')">
 <input type="file" id="regGalInput" accept="image/*" class="hidden" onchange="regFichier(this, 'galerie')">
 <input type="file" id="cmInput" accept="image/*" capture="environment" class="hidden" onchange="cmPhoto(this)">
+<input type="file" id="mgInput" accept="image/*" capture="environment" class="hidden" onchange="mgFichier(this)">
+<input type="file" id="mgGalInput" accept="image/*" class="hidden" onchange="mgFichier(this)">
 <div class="wrap" id="app"><p class="center mut" style="margin-top:40px">Chargement…</p></div>
 <div class="bar hidden" id="bar"><div class="in" id="barIn"></div></div>
 
@@ -75,9 +77,11 @@ document.write('<script src="config.js?' + Date.now() + '"><\/script><script src
 try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugins.CapacitorUpdater.notifyAppReady(); } catch (e) { }
 </script>
 <script src="vente.js?v=5"></script>
+<script src="qrcode.min.js?v=1"></script>
+<script src="magasin.js?v=1"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.42.0';
+var VERSION_APP = '1.43.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -357,7 +361,7 @@ function view(html, barHtml, ecran) {
   if (memeEcran && html === S.vueHtml && (barHtml || '') === S.vueBar) return;   // rien n'a changé : on ne touche pas à l'écran (un doigt est peut-être dessus)
   S.vueHtml = html; S.vueBar = barHtml || '';
   $('app').innerHTML = html;
-  $('sect').classList.toggle('hidden', !CFG.get('jeton', '') || CFG.get('role', '') === 'camion');
+  $('sect').classList.toggle('hidden', !CFG.get('jeton', '') || CFG.get('role', '') === 'camion' || CFG.get('role', '') === 'magasin');
   var sp = $('sPhotos'), surPhotos = S.ecran.indexOf('photo') === 0;   // onglet Photos : seulement pour le téléphone d'une station
   sp.classList.toggle('hidden', !CFG.get('jeton', '') || !!CFG.get('role', '') || !(fonc('photos') || fonc('bordereaux'))); sp.classList.toggle('on', surPhotos); $('sect').firstChild.classList.toggle('on', !surPhotos);
   sp.textContent = fonc('photos') ? '📷 Photos' : '🧾 Bordereau'; sectMaj();
@@ -383,7 +387,7 @@ function enregistrer() {
   var ids = [id]; if (S.idFixe && S.idFixe !== id) ids.push(S.idFixe);
   api('enregistrer', { web: WEB, code: code, appareil_id: ids.join('|'), modele: navigator.userAgent.slice(0, 80) }).then(function (d) {
     CFG.set('jeton', d.jeton);
-    if (d.role) { CFG.set('role', d.role); CFG.set('nom', d.nom); if (d.role === 'transferts') return location.replace('transfert.html'); if (d.role === 'camion') { CFG.set('camion', d.camion || {}); CFG.del('camInit'); return demarrerCamion(); } return demarrerDirection(); }
+    if (d.role) { CFG.set('role', d.role); CFG.set('nom', d.nom); if (d.role === 'transferts') return location.replace('transfert.html'); if (d.role === 'camion') { CFG.set('camion', d.camion || {}); CFG.del('camInit'); return demarrerCamion(); } if (d.role === 'magasin') { CFG.set('magasin', d.magasin || {}); CFG.del('magInit'); return demarrerMagasin(); } return demarrerDirection(); }
     CFG.set('role', ''); CFG.set('station', d.station); CFG.set('fonctions', Array.isArray(d.fonctions) ? d.fonctions : null);
     if (transfertsSeuls()) return location.replace('transfert.html');   // m1.48 : code « transferts seulement »
     accueil();
@@ -447,6 +451,7 @@ function accueil() {
     else if (fonc('bordereaux')) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranPhotos();phActualiser()">🧾 Bordereau de dépôt</button>';
     if (fonc('transferts')) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="location.href=\'transfert.html\'">💸 Transferts</button>';
     if (chPossible()) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranChat()">💬 Chat<span class="chBadge">' + chBadgeTxt() + '</span></button>';
+    if (eqPossible()) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="EQ.d=null;eqCharger()">🔧 Équipement</button>';   // m1.50 (essai : TST)
     if (fonc('rapport')) h += '<button class="sec" style="width:100%;margin-top:10px" onclick="ecranManquants()">📅 Rapport manquant (jours passés)</button>';
     var recents = fonc('rapport') ? liste.slice().sort(function (a, b) { return a.cree_le < b.cree_le ? 1 : -1; }).slice(0, 10) : [];
     if (recents.length) {
@@ -486,8 +491,8 @@ function changerCode(siAnnule) {
     if (att) return alert(att + ' rapport(s) pas encore envoyé(s). Attendez qu\'ils partent (bouton Envoyer / actualiser) avant de changer de code.');
     if (attPh) return alert(attPh + ' photo(s), bordereau(x) ou opération(s) pas encore envoyé(s). Attendez qu\'ils partent (bouton Envoyer / actualiser) avant de changer de code.');
     if (!confirm('Changer le code de ce téléphone ? Il faudra un nouveau code d\'activation et internet.')) { if (typeof siAnnule === 'function') siAnnule(); return; }
-    ['jeton', 'role', 'nom', 'station', 'init', 'init_le', 'noms', 'messages', 'reponses', 'msgVus', 'phTypes', 'phSuivie', 'camion', 'camInit', 'votes'].forEach(CFG.del);
-    S.init = null; D = null; PH.serveur = null; CM.d = null; ecranEnregistrer();
+    ['jeton', 'role', 'nom', 'station', 'init', 'init_le', 'noms', 'messages', 'reponses', 'msgVus', 'phTypes', 'phSuivie', 'camion', 'camInit', 'votes', 'magInit', 'magasin'].forEach(CFG.del);
+    S.init = null; D = null; PH.serveur = null; CM.d = null; if (typeof MG !== 'undefined') { MG.d = null; EQ.d = null; } ecranEnregistrer();
   });
 }
 function revoir(ref) {
@@ -1118,7 +1123,8 @@ function camAccueil(msg, err) {
       h += '<div class="wait">📥 ' + esc(x.de) + ' vous a transféré <b>' + fmt(Number(x.gallons)) + ' gal</b> le ' + dfr(x.date).slice(0, 5) + ' à ' + esc(x.heure) + '.<br><button style="margin-top:8px" onclick="cmForm(\'reception\',\'' + esc(x.id) + '\')">Confirmer ce que j\'ai reçu</button></div>';
     });
     h += '<button class="bigbtn" onclick="cmForm(\'livraison\')">🚚 Nouvelle livraison</button><button class="bigbtn sec" onclick="cmForm(\'paiement\')">💵 Paiement reçu d\'un client</button><button class="bigbtn sec" onclick="cmForm(\'achat\')">⛽ Chargement ou achat</button><button class="bigbtn sec" onclick="cmForm(\'transfert\')">🔁 Transfert vers un autre camion</button><button class="bigbtn sec" onclick="cmForm(\'photo\')">📷 Photo (compteur du client, station, autre)</button>' +
-      (chPossible() ? '<button class="bigbtn sec" onclick="ecranChat()">💬 Chat<span class="chBadge">' + chBadgeTxt() + '</span></button>' : '');
+      (chPossible() ? '<button class="bigbtn sec" onclick="ecranChat()">💬 Chat<span class="chBadge">' + chBadgeTxt() + '</span></button>' : '') +
+      (eqPossible() ? '<button class="bigbtn sec" onclick="EQ.d=null;eqCharger()">🔧 Équipement</button>' : '');   // m1.50 (essai : camion test)
     var rap = function (date) {   // '' = pas fait, sinon 'att' ou 'ok'
       var loc = l.filter(function (r) { return r.op === 'rapport' && r.date_rapport === date && r.statut !== 'rejete'; })[0];
       if (loc) return loc.statut === 'envoye' ? 'ok' : 'att';
@@ -2028,7 +2034,7 @@ function exporterCsv() {
 }
 
 function entete() {
-  var tabs = [['alertes', '🚨 Alertes'], ['rapports', 'Rapports'], ['analyse', '📊 Analyse'], ['resume', 'Résumé du jour'], ['photos', '📷 Photos'], ['bordereaux', '🧾 Bordereaux'], ['stock', IC_CITERNE + ' Stock'], ['camion', '🚚 Camion'], ['livrer', '🧭 À livrer'], ['argent', '💵 Argent'], ['messages', '✉️ Messages'], ['chat', '💬 Chat'], ['demandes', '📝 Demandes'], ['honneur', '🏅 À l\'honneur'], ['rh', '👥 RH'], ['ventes', '🧾 Ventes'], ['prix', 'Prix']];
+  var tabs = [['alertes', '🚨 Alertes'], ['rapports', 'Rapports'], ['analyse', '📊 Analyse'], ['resume', 'Résumé du jour'], ['photos', '📷 Photos'], ['bordereaux', '🧾 Bordereaux'], ['stock', IC_CITERNE + ' Stock'], ['camion', '🚚 Camion'], ['livrer', '🧭 À livrer'], ['argent', '💵 Argent'], ['messages', '✉️ Messages'], ['chat', '💬 Chat'], ['demandes', '📝 Demandes'], ['honneur', '🏅 À l\'honneur'], ['rh', '👥 RH'], ['ventes', '🧾 Ventes'], ['magasin', '📦 Magasin'], ['prix', 'Prix']];
   if (D.utilisateur.role === 'management') tabs.push(['appareils', 'Téléphones']);
   return '<h1>Tableau de bord</h1><div class="sub">' + esc(D.utilisateur.nom) + ' · ' + (D.utilisateur.role === 'management' ? 'Direction' : 'Comptabilité') + ' · montants en ' + DEV + ' · <a href="#" onclick="changerCode();return false">Changer de code</a></div>' +
     '<div class="mut">Version ' + VERSION_APP + ' (build ' + (window.RRD_BUILD || 0) + ')' + (S.majPrete ? ' — <b>mise à jour ' + esc(S.majPrete) + ' prête : fermez l\'application puis rouvrez-la</b>' : S.majErreur ? ' — mise à jour impossible : ' + esc(S.majErreur) : '') + '</div>' +
@@ -2036,7 +2042,7 @@ function entete() {
 }
 function charge() { view(entete() + '<p class="mut center">Chargement…</p>'); }
 function errTab(e) { view(entete() + '<div class="err">' + esc(e.reseau ? 'Pas de connexion. Réessayez.' : e.erreur) + '</div>', '<button class="sec" onclick="tableau(T.onglet)">Réessayer</button>'); }
-function tableau(o) { T.retour = ''; T.onglet = o; charge(); ({ rapports: ongletRapports, analyse: function () { ongletAnalyse(); }, resume: ongletResume, photos: ongletPhotos, bordereaux: ongletBordereaux, stock: function () { ongletStock(); }, camion: function () { ongletCamion(); }, livrer: function () { ongletLivrer(); }, chat: function () { ecranChat(); }, demandes: function () { ongletDemandes(); }, honneur: function () { ongletHonneur(); }, ventes: function () { ongletVentes(); }, alertes: function () { ongletAlertes(); }, rh: function () { ongletRh(); }, argent: function () { ongletArgent(); }, messages: function () { ongletMessages(); }, prix: ongletPrix, appareils: ongletAppareils })[o](); }
+function tableau(o) { T.retour = ''; T.onglet = o; charge(); ({ rapports: ongletRapports, analyse: function () { ongletAnalyse(); }, resume: ongletResume, photos: ongletPhotos, bordereaux: ongletBordereaux, stock: function () { ongletStock(); }, camion: function () { ongletCamion(); }, livrer: function () { ongletLivrer(); }, chat: function () { ecranChat(); }, demandes: function () { ongletDemandes(); }, honneur: function () { ongletHonneur(); }, ventes: function () { ongletVentes(); }, magasin: function () { ongletMagasin(); }, alertes: function () { ongletAlertes(); }, rh: function () { ongletRh(); }, argent: function () { ongletArgent(); }, messages: function () { ongletMessages(); }, prix: ongletPrix, appareils: ongletAppareils })[o](); }
 function badgeEcart(e) {
   if (e === null || e === undefined) return '<span class="badge b-warn">prix manquant</span>';
   if (Math.abs(e) < 1) return '<span class="badge b-ok">écart 0</span>';
@@ -2908,7 +2914,7 @@ function ongletAppareils(data) {
   var rendre = function (a) {
     var h = entete();
     if (a.nouveau) h += '<div class="okb">Nouveau code : <b style="font-size:20px">' + esc(a.nouveau) + '</b><br>Donnez-le à la personne qui enregistre le téléphone. Un code de station ne marche que sur un seul téléphone ; un code Direction ou Comptabilité peut servir sur 5 appareils.</div>';
-    h += '<h2>Nouveau code de téléphone</h2><label>Pour</label><select id="apSt" onchange="apFnVoir()">' + optStations('', false, '<option value="DIRECTION">Direction (tableau de bord)</option><option value="COMPTA">Comptabilité (tableau de bord)</option>' + (a.transferts || []).map(function (t) { return '<option value="' + esc(t.code) + '">' + esc(t.nom) + '</option>'; }).join('') + (a.camions || []).map(function (c) { return '<option value="' + esc(c.code) + '">🚚 ' + esc(c.nom) + '</option>'; }).join('')) + '</select>' +
+    h += '<h2>Nouveau code de téléphone</h2><label>Pour</label><select id="apSt" onchange="apFnVoir()">' + optStations('', false, '<option value="DIRECTION">Direction (tableau de bord)</option><option value="COMPTA">Comptabilité (tableau de bord)</option>' + (a.transferts || []).map(function (t) { return '<option value="' + esc(t.code) + '">' + esc(t.nom) + '</option>'; }).join('') + (a.camions || []).map(function (c) { return '<option value="' + esc(c.code) + '">🚚 ' + esc(c.nom) + '</option>'; }).join('') + (a.magasins || []).map(function (m) { return '<option value="' + esc(m.code) + '">📦 ' + esc(m.nom) + '</option>'; }).join('')) + '</select>' +
       '<div id="apFnBloc"><label>Ce que ce téléphone peut faire</label>' + fnCases('apFn', FN_DEFAUT) + '</div>' +
       '<label>Nom (facultatif, ex. « Téléphone Esansyel » ou « Elisana »)</label><input id="apNom" autocomplete="off">' +
       '<div style="margin-top:10px"><button id="bAp" onclick="nouveauCode()">Créer un code</button></div>' +
@@ -2940,7 +2946,7 @@ function fnCases(id, sel) {
 function fnLire(id) { return [].slice.call(document.querySelectorAll('#' + id + ' input:checked')).map(function (x) { return x.value; }); }
 function fnTout(id) { [].slice.call(document.querySelectorAll('#' + id + ' input')).forEach(function (x) { x.checked = true; }); }
 function fnTexte(l) { return l.length === FN_LIB.length ? 'tout' : FN_LIB.filter(function (f) { return l.indexOf(f[0]) >= 0; }).map(function (f) { return f[1].replace(/^\S+\s/, ''); }).join(', '); }
-function apEstStation(v) { return !!v && !/^(DIRECTION|COMPTA|TR:|CAM:)/.test(String(v)); }
+function apEstStation(v) { return !!v && !/^(DIRECTION|COMPTA|TR:|CAM:|MAG:)/.test(String(v)); }
 function apFnVoir() { var b = $('apFnBloc'), s = $('apSt'); if (b && s) b.classList.toggle('hidden', !apEstStation(s.value)); }
 function fnOuvrir(code) { var e = $('fe_' + code); if (e) e.classList.toggle('hidden'); }
 function fnEnregistrer(code) {
@@ -3207,6 +3213,7 @@ restaurer().then(function () {
     else location.replace('transfert.html');
   }
   else if (CFG.get('role', '') === 'camion') demarrerCamion();
+  else if (CFG.get('role', '') === 'magasin') demarrerMagasin();   // m1.50 : téléphone du magasin
   else if (CFG.get('role', '')) demarrerDirection();
   else if (transfertsSeuls()) {   // m1.48 : code de station « transferts seulement » (comme un agent de transfert)
     if (/[?&]code=1/.test(location.search)) { view('<p class="center mut" style="margin-top:40px">…</p>'); changerCode(function () { location.replace('transfert.html'); }); }
