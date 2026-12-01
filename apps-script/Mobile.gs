@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.58';
+var MOBILE_VERSION = 'm1.59';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -1471,7 +1471,7 @@ var CCL_ONGLET = 'Clients camion', CCL_ENTETES = ['id', 'nom', 'prix_gal', 'stat
 var CCL_DEFAUT = 'DEFAUT';   // ligne spéciale : prix pour un client qui n'a pas encore son prix
 var COP_ONGLET = 'Camion (app)';
 var COP_ENTETES = ['id', 'genre', 'date', 'camion', 'client_id', 'client', 'gallons', 'prix_gal', 'montant', 'paye', 'credit', 'devise', 'bon_no', 'fournisseur', 'detail',
-  'lat', 'lon', 'precision_m', 'pris_le', 'recu_le', 'fichier_id', 'appareil', 'cid', 'annule', 'note'];
+  'lat', 'lon', 'precision_m', 'pris_le', 'recu_le', 'fichier_id', 'appareil', 'cid', 'annule', 'note', 'recu_no'];   // m1.59 : n° du reçu donné au client (livraison, paiement), colonne ajoutée à la fin
 var COP_GENRES = ['livraison', 'paiement', 'chargement', 'achat', 'photo', 'transfert', 'reception'];   // m1.47 : transfert = propane donné à un autre camion ; reception = le camion qui reçoit confirme   // photo = preuve (compteur ou station du client, autre) pour une réclamation
 var CAM_PHOTOS = ['Compteur du client', 'Station du client', 'Autre'];
 var CAM_FOURNISSEURS = ['Sodigaz', 'Haiti Propane', 'Autre'];
@@ -1582,12 +1582,12 @@ function camOps_(max) {
     return { ligne: from + i, id: String(r[0]), genre: String(r[1]), date: phJour_(r[2]), camion: String(r[3]).trim().toUpperCase(), client_id: String(r[4] || ''), client: String(r[5] || ''),
       gallons: vide(r[6]), prix: vide(r[7]), montant: vide(r[8]), paye: vide(r[9]), credit: vide(r[10]), devise: String(r[11] || 'HTG'), bon_no: String(r[12] || ''),
       fournisseur: String(r[13] || ''), detail: String(r[14] || ''), lat: vide(r[15]), lon: vide(r[16]), prec: vide(r[17]), pris_le: phTexte_(r[18]), recu_le: phTexte_(r[19]),
-      fichier_id: String(r[20] || ''), cid: String(r[22] || ''), annule: estVrai_(r[23]), note: String(r[24] || '') };
+      fichier_id: String(r[20] || ''), cid: String(r[22] || ''), annule: estVrai_(r[23]), note: String(r[24] || ''), recu_no: String(r[25] || '') };
   });
 }
 function camPourTel_(o) {   // ce que le téléphone du camion reçoit d'une opération
   return { cid: o.cid, genre: o.genre, date: o.date, heure: o.pris_le.slice(11, 16), camion: o.camion, client_id: o.client_id, client: o.client, gallons: o.gallons, prix: o.prix,
-    montant: o.montant, paye: o.paye, credit: o.credit, devise: o.devise, bon_no: o.bon_no, fournisseur: o.fournisseur, detail: o.detail };
+    montant: o.montant, paye: o.paye, credit: o.credit, devise: o.devise, bon_no: o.bon_no, fournisseur: o.fournisseur, detail: o.detail, recu_no: o.recu_no };
 }
 /** Écran de départ du téléphone d'un camion : clients et prix, 5 dernières opérations de chaque client, opérations du jour. */
 function camInit_(app) {
@@ -1693,10 +1693,12 @@ function camEnvoyer_(app, p) {
   }
   var gps = function (v, max) { var x = Number(v); return v === '' || v === undefined || v === null || isNaN(x) || Math.abs(x) > max ? '' : Math.round(x * 1e6) / 1e6; };
   var lat = gps(p.lat, 90), lon = gps(p.lon, 180), prec = lat === '' || lon === '' ? '' : Math.round(Number(p.precision) || 0);
+  var recuNo = genre === 'livraison' || genre === 'paiement' ? String(p.recu_no || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) : '';   // m1.59 : n° imprimé sur le reçu du client
   if (lat === '' || lon === '') throw new UserError('Position GPS manquante. Allumez la localisation du téléphone, puis refaites l\'opération.', 'GPS');   // propriétaire, 26/11/2026 : toujours la position
   var lock = LockService.getScriptLock(); lock.waitLock(25000);
   try {
     var sh = camFeuille_(COP_ONGLET, COP_ENTETES), n = sh.getLastRow(), col = COP_ENTETES.indexOf('cid') + 1;
+    if (recuNo && String(sh.getRange(1, 26).getValue()) !== 'recu_no') sh.getRange(1, 26).setValue('recu_no');   // m1.59 : en-tête de la nouvelle colonne
     if (n > 1) {
       var from = Math.max(2, n - 2999), cids = sh.getRange(from, col, n - from + 1, 1).getValues();
       for (var i = 0; i < cids.length; i++) if (String(cids[i][0]) === cid) return { recu: true, deja: true, cid: cid };
@@ -1710,8 +1712,8 @@ function camEnvoyer_(app, p) {
     }
     var id = 'C' + Utilities.formatDate(recu, TZ, 'yyMMdd') + '-' + n;
     sh.appendRow([id, genre, date, cam.code, l.client_id, l.client, l.gallons, l.prix, l.montant, l.paye, l.credit, l.devise, l.bon_no, l.fournisseur, l.detail, lat, lon, prec,
-      Utilities.formatDate(pris, TZ, 'yyyy-MM-dd HH:mm:ss'), Utilities.formatDate(recu, TZ, 'yyyy-MM-dd HH:mm:ss'), fid, app.id, cid, '', note]);
-    return { recu: true, cid: cid, id: id, prix: l.prix, montant: l.montant, paye: l.paye, credit: l.credit };
+      Utilities.formatDate(pris, TZ, 'yyyy-MM-dd HH:mm:ss'), Utilities.formatDate(recu, TZ, 'yyyy-MM-dd HH:mm:ss'), fid, app.id, cid, '', note].concat(recuNo ? [recuNo] : []));
+    return { recu: true, cid: cid, id: id, prix: l.prix, montant: l.montant, paye: l.paye, credit: l.credit, recu_no: recuNo };
   } finally { lock.releaseLock(); }
 }
 /** Direction / comptabilité : opérations des camions entre deux dates, totaux, clients et prix. */

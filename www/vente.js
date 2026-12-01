@@ -274,7 +274,7 @@ function vtSignaler(cid) {
 function vtRecuLignes(r) {
   var st = CFG.get('station', {}) || {}, m = vtMontant(r), d = r.date ? r.date.slice(8, 10) + '/' + r.date.slice(5, 7) + '/' + r.date.slice(0, 4) : '';
   var n = function (v) { return Number(v).toLocaleString('fr-FR', { maximumFractionDigits: 2 }).replace(/\s/g, ' '); };
-  var l = ['RED REBEL DISTRIBUTION', 'Propane - ' + (st.nom || r.station || ''), 'Reçu n° ' + (r.recu_no || r.cid), d + ' ' + (r.heure || ''), '--------------------------------',
+  var l = [impEntete(), 'Propane - ' + (st.nom || r.station || ''), 'Reçu n° ' + (r.recu_no || r.cid), d + ' ' + (r.heure || ''), '--------------------------------',
     'Propane : ' + n(r.gallons) + ' gal' + (Number(r.forfait) > 0 ? ' (forfait)' : Number(r.prix_vu) > 0 ? ' x ' + n(r.prix_vu) : '')];
   if (r.reservoir) l.push('Bonbonne GPL : ' + r.reservoir);
   if (m !== null) l.push('TOTAL : ' + n(m) + ' ' + VT_DEV);
@@ -294,7 +294,7 @@ function vtEcranRecu(cid, nouveau) {
       '<label for="vtWa">Numéro WhatsApp du client (facultatif)</label><input id="vtWa" type="tel" inputmode="tel" placeholder="+509" autocomplete="off">' +
       '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button onclick="vtRecuWa()">📲 Envoyer par WhatsApp</button>' +
       (WEB ? '' : '<button class="sec" onclick="vtImprimer()">🖨 Imprimer</button>') + '</div>' +
-      (WEB ? '' : '<p class="mut">Imprimante : ' + (imp ? esc(imp.nom || imp.address) + ' · <a href="#" onclick="vtChoisirImprimante();return false">changer</a>' : 'aucune choisie · <a href="#" onclick="vtChoisirImprimante();return false">choisir</a>') + '</p>');
+      (WEB ? '' : '<p class="mut">Imprimante : ' + (imp ? esc(imp.nom || imp.address) + ' · <a href="#" onclick="vtChoisirImprimante(null);return false">changer</a>' : 'aucune choisie · <a href="#" onclick="vtChoisirImprimante(null);return false">choisir</a>') + '</p>');
     view(h, '<button class="sec" onclick="ecranVente()">Retour</button><button onclick="VT.msgT=0;ecranVente()">➕ Nouvelle vente</button>', 'recu');
   });
 }
@@ -310,20 +310,42 @@ function vtRecuWa() {
 }
 /* Imprimante de reçus Bluetooth (ESC/POS, 58 mm). Le texte est envoyé sans accents : beaucoup d'imprimantes n'ont pas les lettres accentuées. */
 function vtBT() { return (window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.BluetoothSerial) || null; }
-function vtChoisirImprimante() {
+/* m1.59 : la même imprimante sert aussi aux reçus du camion. IMP_RETOUR = l'écran où revenir après le choix de l'imprimante. */
+var IMP_RETOUR = null;
+function impRetour() { if (typeof IMP_RETOUR === 'function') IMP_RETOUR(); else vtEcranRecu(VT.recuCid); }
+function vtChoisirImprimante(retour) {
+  if (typeof retour === 'function') IMP_RETOUR = retour; else if (retour !== false) IMP_RETOUR = null;
   var bt = vtBT();
   if (!bt) return alerte('Impression Bluetooth : pas disponible sur cette application. Il faut installer la nouvelle application (lien du bureau).');
-  view('<h1>🖨 Imprimante</h1><p class="mut center" style="margin-top:20px">Recherche des appareils Bluetooth associés…</p>', '<button class="sec" onclick="vtEcranRecu(VT.recuCid)">Retour</button>', 'imprimante');
+  view('<h1>🖨 Imprimante</h1><p class="mut center" style="margin-top:20px">Recherche des appareils Bluetooth associés…</p>', '<button class="sec" onclick="impRetour()">Retour</button>', 'imprimante');
   bt.isEnabled().then(function (e) { return e.enabled ? null : bt.enable(); }).then(function () { return bt.scan(); }).then(function (res) {
     var l = ((res && res.devices) || []).filter(function (d) { return d.address; });
     VT.btListe = l;
     var h = '<h1>🖨 Imprimante</h1><p class="mut">Associez d\'abord l\'imprimante dans les réglages Bluetooth du téléphone, puis choisissez-la ici.</p>';
     if (!l.length) h += '<div class="wait">Aucun appareil trouvé. Allumez l\'imprimante et associez-la dans les réglages Bluetooth.</div>';
     l.forEach(function (d, i) { h += '<button class="bigbtn sec" onclick="vtImprimanteChoisie(' + i + ')">' + esc(d.name || d.address) + '<div class="mut">' + esc(d.address) + '</div></button>'; });
-    view(h, '<button class="sec" onclick="vtEcranRecu(VT.recuCid)">Retour</button>', 'imprimante');
-  }).catch(function (e) { view('<h1>🖨 Imprimante</h1><div class="err">' + esc('Bluetooth : ' + ((e && (e.message || e.errorMessage)) || e || 'erreur')) + '</div>', '<button class="sec" onclick="vtEcranRecu(VT.recuCid)">Retour</button>', 'imprimante'); });
+    view(h, '<button class="sec" onclick="impRetour()">Retour</button>', 'imprimante');
+  }).catch(function (e) { view('<h1>🖨 Imprimante</h1><div class="err">' + esc('Bluetooth : ' + ((e && (e.message || e.errorMessage)) || e || 'erreur')) + '</div>', '<button class="sec" onclick="impRetour()">Retour</button>', 'imprimante'); });
 }
-function vtImprimanteChoisie(i) { var d = (VT.btListe || [])[i]; if (!d) return; CFG.set('imprimante', { address: d.address, nom: d.name || '' }); vtEcranRecu(VT.recuCid); }
+function vtImprimanteChoisie(i) { var d = (VT.btListe || [])[i]; if (!d) return; CFG.set('imprimante', { address: d.address, nom: d.name || '' }); impRetour(); }
+/* Imprime des lignes de reçu (la 1re en gras au centre, la 2e au centre, « TOTAL » en grand). retour = écran à rouvrir si l'imprimante doit être choisie. */
+function impLignes(lignes, retour) {
+  var bt = vtBT(), imp = CFG.get('imprimante', null);
+  if (!bt) return alerte('Impression Bluetooth : pas disponible sur cette application. Il faut installer la nouvelle application (lien du bureau).');
+  if (!imp) return vtChoisirImprimante(retour);
+  toast('Impression…');
+  var a = { address: imp.address };
+  bt.connect(a).catch(function () { return bt.connectInsecure(a); })
+    .then(function () { return bt.write({ address: imp.address, value: vtOctets(lignes) }); })
+    .then(function () { return new Promise(function (res) { setTimeout(res, 1500); }); })
+    .then(function () { return bt.disconnect(a).catch(function () { }); })
+    .then(function () { toast('Reçu imprimé.'); })
+    .catch(function (e) { alerte('Impression impossible : ' + ((e && (e.message || e.errorMessage)) || 'imprimante éteinte ou trop loin') + '.'); });
+}
+function impEntete() {   // nom du réseau en haut du reçu (RRD : RED REBEL DISTRIBUTION ; Kado : KADO)
+  var r = (typeof reseauInfo === 'function' && reseauInfo()) || {};
+  return String(r.nom || 'Red Rebel Distribution').toUpperCase();
+}
 function vtOctets(lignes) {
   var sans = function (t) { return String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/°/g, 'o').replace(/[^\x20-\x7E]/g, ' '); };
   var o = [27, 64], txt = function (t) { for (var i = 0; i < t.length; i++) o.push(t.charCodeAt(i)); o.push(10); };
