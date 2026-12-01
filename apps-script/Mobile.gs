@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.57';
+var MOBILE_VERSION = 'm1.58';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -128,8 +128,9 @@ function doPost(e) {
 
 function apiMobile_(action, b) {
   try {
-    if (action === 'ping') return ok_({ version: MOBILE_VERSION, heure: maintenant_() });
-    if (action === 'enregistrer') return ok_(enregistrerAppareil_(b));
+    if (action === 'ping') return ok_({ version: MOBILE_VERSION, heure: maintenant_(), reseau: reseauPublic_() });
+    if (action === 'enregistrer') { var en = enregistrerAppareil_(b); if (en && typeof en === 'object') en.reseau = reseauPublic_(); return ok_(en); }   // m1.58 : le téléphone apprend son réseau
+    if (!liensRrd_() && ['demandeStation', 'honneur', 'demandeLivraison', 'postes', 'candidature'].indexOf(action) >= 0) throw new UserError('Action inconnue.');   // le site redrebel.us ne parle qu'au serveur de RRD
     if (action === 'demandeStation') return ok_(demandeStation_(b.payload || {}));   // formulaire public du site redrebel.us (pas de code)
     if (action === 'honneur') return ok_(honneurPublic_());   // site redrebel.us : équipe et employé(e) du mois confirmés (pas de code)
     if (action === 'demandeLivraison') return ok_(demandeLivraison_(b.payload || {}));   // m1.47 : site, demande de livraison en vrac
@@ -138,7 +139,7 @@ function apiMobile_(action, b) {
     var app = appareil_(b.jeton);
     var payload = b.payload || {};
     switch (action) {
-      case 'init': return ok_(initMobile_(app));
+      case 'init': var ini = initMobile_(app); ini.reseau = reseauPublic_(); ini.benef = reseau_().benef; return ok_(ini);   // m1.58
       case 'envoyer': return ok_(envoyerMobile_(app, payload));
       case 'photo': return ok_(photoHoraire_(app, payload));
       case 'photos': return ok_(photosStation_(app));
@@ -280,6 +281,7 @@ function roleAppareil_(station) {
 
 /** Agents de transfert actifs qui ne sont pas des stations du rapport de fermeture : ils reçoivent un code « transferts seulement ». */
 function agentsTransfertsSeuls_() {
+  if (!liensRrd_()) return [];   // m1.58 : feuille des transferts de RRD
   try {
     var sh = SpreadsheetApp.openById(TRANSFERTS_SHEET_ID).getSheetByName('Agents transferts');
     var st = stations_().map(function (s) { return String(s.code); }), alias = { ARC: 'A32', MAH: 'M83' };
@@ -903,7 +905,7 @@ function phTypesDe_(code) { return PH_SANS_CITERNE.indexOf(code) >= 0 ? ['COMPTE
 
 /** Dossier Drive privé : « RRD – Photos horaires (app, privé) » / station / mois. */
 function phDossier_(st, date, prefixe, nomRacine) {
-  prefixe = prefixe || 'PH'; nomRacine = nomRacine || 'RRD – Photos horaires (app, privé)';
+  prefixe = prefixe || 'PH'; nomRacine = nomReseau_(nomRacine || 'RRD – Photos horaires (app, privé)');
   var props = PropertiesService.getScriptProperties(), mois = date.slice(0, 7), cle = prefixe + '_DOSSIER_' + st.code + '_' + mois;
   var id = props.getProperty(cle);
   if (id) { try { return DriveApp.getFolderById(id); } catch (e) { } }
@@ -1073,7 +1075,7 @@ function bordereau_(app, p) {
   var mt = phNombre_(p.montant);
   if (!mt || !(Number(mt) > 0)) throw new UserError('Montant du bordereau illisible. Écrivez seulement les chiffres.');
   var devise = BD_DEVISES.indexOf(String(p.devise)) >= 0 ? String(p.devise) : 'HTG';
-  var benef = BD_BENEF.indexOf(String(p.beneficiaire)) >= 0 ? String(p.beneficiaire) : 'Autre';
+  var benef = reseau_().benef.indexOf(String(p.beneficiaire)) >= 0 ? String(p.beneficiaire) : 'Autre';
   var recu = new Date(), auj = Utilities.formatDate(recu, TZ, 'yyyy-MM-dd'), pris = new Date(Number(p.pris_ms) || 0);
   if (!(pris.getTime() > 0) || pris.getTime() > recu.getTime() + 10 * 60000) pris = recu;
   var date = String(p.date_depot || ''), note = String(p.note || '').slice(0, 200);
@@ -1199,6 +1201,7 @@ function stkReglages_() {
 function stkHistorique_() {
   var cache = CacheService.getScriptCache(), c = cache.get('stk_hist_v1');
   if (c) return JSON.parse(c);
+  if (!liensRrd_()) return {};   // m1.58 : l'Activity Log est à RRD
   var log = SpreadsheetApp.openById(DSR_ACTIVITY_LOG_ID), tz = log.getSpreadsheetTimeZone(), h = {};
   var jour = function (v) { return v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : String(v || '').slice(0, 10); };
   var cas = function (code, d) { var s = h[code] = h[code] || {}; return s[d] = s[d] || [0, 0, 0, 0]; };
@@ -1854,7 +1857,7 @@ function camRapport_(app, p) {
     var nom = function (k) { return String(p[k] || '').trim().replace(/\s+/g, ' ').slice(0, 60); };
     ou.depose = mt('depose', 'Dépôt à la banque'); ou.bureau = mt('bureau', 'Argent remis au bureau'); ou.main = mt('main', 'Argent gardé en main');
     if (ou.depose > 0) {
-      ou.depose_pour = BD_BENEF.indexOf(String(p.depose_pour)) >= 0 ? String(p.depose_pour) : 'Autre'; ou.depose_par = nom('depose_par');
+      ou.depose_pour = reseau_().benef.indexOf(String(p.depose_pour)) >= 0 ? String(p.depose_pour) : 'Autre'; ou.depose_par = nom('depose_par');
       if (!ou.depose_par) throw new UserError('Écrivez le nom de la personne qui a fait le dépôt.');
       if (!String(p.photo || '')) throw new UserError('Il faut la photo du bordereau de dépôt.');
     }
@@ -1975,6 +1978,7 @@ function vracLire_(force) {
   var cache = CacheService.getScriptCache(), c = force ? null : cache.get('vrac_hist_v1');
   if (c) return JSON.parse(c);
   var out = { lu_le: maintenant_(), onglets: [], noms: {}, erreur: '' };
+  if (!liensRrd_()) return out;   // m1.58 : classeur VRAC de RRD
   try {
     var auj = msgJour_(0), limite = msgJour_(-VRAC_JOURS).slice(0, 7);
     SpreadsheetApp.openById(VRAC_ID).getSheets().forEach(function (sh) {
@@ -2140,6 +2144,7 @@ function chatMoi_(app) {
 }
 /** Le téléphone donne son identité Firebase ; on l'inscrit (ou on la garde) et on réveille le relais. */
 function chatEntrer_(app, p) {
+  if (!reseau_().chat) throw new UserError('Le chat n\'est pas encore ouvert pour ce réseau.');   // m1.58
   var uid = String(p.uid || '').trim(), moi = chatMoi_(app), act = String(app.ligne.code_activation || '');
   if (!/^[A-Za-z0-9]{20,40}$/.test(uid)) throw new UserError('Identité du chat invalide.');
   if (!moi.code) throw new UserError('Code du téléphone illisible.');
@@ -2174,6 +2179,7 @@ function chatReveiller_() {
  * direction écrit (pour ne pas faire sonner tous les téléphones à chaque message). */
 var CHA_ONGLET = 'Chat (alertes)', CHA_ENTETES = ['id', 'le', 'de', 'de_nom', 'cible', 'conv', 'appareil', 'pousse_le', 'pousse_a'];
 function chatSignal_(app, p) {
+  if (!reseau_().chat) return { alerte: false };   // m1.58
   var moi = chatMoi_(app), conv = String(p.conv || ''), cible;
   if (conv === 'general') { if (moi.role !== 'direction') return { alerte: false }; cible = 'TOUS'; }
   else {
@@ -2394,6 +2400,7 @@ function accordPhoto_(app, p) {
 
 /** Bureau : points du RRD Challenge du mois (Activity Log), voix, et ce qui est déjà confirmé. */
 function honChallenge_(mois) {
+  if (!liensRrd_()) return [];   // m1.58 : points du Challenge dans l'Activity Log de RRD
   var log = SpreadsheetApp.openById(DSR_ACTIVITY_LOG_ID), sh = log.getSheetByName('RRD Challenge (points)'), tz = log.getSpreadsheetTimeZone(), t = {};
   if (!sh || sh.getLastRow() < 2) return [];
   var noms = votNoms_();
@@ -2661,6 +2668,7 @@ function jourSoumis_(v) { return v instanceof Date ? Utilities.formatDate(v, TZ,
 
 /* ---------------- 1. Dépôts et bordereaux ---------------- */
 function envoiBordereauxTelegram_() {   // bordereaux d'avant l'application (onglet « Envoi bordereaux »), en gourdes, sans station
+  if (!liensRrd_()) return [];   // m1.58
   try {
     var sh = SpreadsheetApp.openById(ACTIVITE_ID).getSheetByName('Envoi bordereaux');
     if (!sh || sh.getLastRow() < 2) return [];
@@ -2709,13 +2717,14 @@ function depManquantsStation_(code) {
 
 /* ---------------- 2. Rappels automatiques (déclencheur toutes les 15 min) ---------------- */
 function installerRappels147() {
+  if (!reseau_().rappels) return 'Pas de rappels automatiques pour ce réseau (textes créoles pas encore approuvés).';   // m1.58
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'rappelsAuto') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('rappelsAuto').timeBased().everyMinutes(15).create();
   return 'Déclencheur « rappelsAuto » installé (toutes les 15 minutes) : rappel de dépôt à 8 h 45, rappel des heures à 18 h 45, courriel P1 si un dépôt n\'est pas confirmé.';
 }
 function rappelsAuto() {
   var props = PropertiesService.getScriptProperties(), auj = msgJour_(0), hm = Utilities.formatDate(new Date(), TZ, 'HH:mm');
-  if (props.getProperty('RAPPELS_ARRET') === 'oui') return;
+  if (props.getProperty('RAPPELS_ARRET') === 'oui' || !reseau_().rappels) return;   // m1.58
   if (hm >= '08:45' && hm < '12:00' && props.getProperty('RAPPEL_MATIN') !== auj) { props.setProperty('RAPPEL_MATIN', auj); try { rappelsMatin_(auj); } catch (e) { console.error(e && e.stack || e); } }
   if (hm >= '18:45' && hm < '23:00' && props.getProperty('RAPPEL_SOIR') !== auj) { props.setProperty('RAPPEL_SOIR', auj); try { rappelsSoir_(auj); } catch (e) { console.error(e && e.stack || e); } }
 }
@@ -2775,6 +2784,7 @@ function rappelsMatin_(auj) {
 /* Ce projet n'a pas le droit d'envoyer des courriels : le P1 est posé dans l'onglet « P1 à envoyer » du classeur Activity Log,
  * et le projet « RRD AUTOMATISATIONS » (qui a Gmail) l'envoie à son passage de chaque heure, puis note l'heure d'envoi. */
 function p1APoster_(sujet, corps) {
+  if (!liensRrd_()) return;   // m1.58 : la file des courriels P1 est dans l'Activity Log de RRD (Kado : alertes dans l'application seulement)
   try {
     var ss = SpreadsheetApp.openById(ACTIVITE_ID), sh = ss.getSheetByName('P1 à envoyer');
     if (!sh) { sh = ss.insertSheet('P1 à envoyer'); sh.appendRow(['cree_le', 'a', 'sujet', 'corps', 'envoye_le', 'source']); sh.setFrozenRows(1); }
@@ -2883,7 +2893,7 @@ function alertes_() {
     if (cd) l.push(cd + ' candidature(s) à regarder');
     ajouter('Demandes reçues par le site', 'P2', l, 'demandes');
   });
-  essai(function () {   // lignes P1/P2 du « Digest du soir » (contrôles automatiques), 2 derniers jours
+  if (liensRrd_()) essai(function () {   // lignes P1/P2 du « Digest du soir » (contrôles automatiques), 2 derniers jours
     var sh = SpreadsheetApp.openById(ACTIVITE_ID).getSheetByName('Digest du soir'); if (!sh || sh.getLastRow() < 2) return;
     var n = sh.getLastRow(), from = Math.max(2, n - 300), v = sh.getRange(from, 1, n - from + 1, Math.min(8, sh.getLastColumn())).getValues(), l = [];
     v.forEach(function (r) {
@@ -2985,7 +2995,7 @@ function rhDossierDrive_(sous) {
   if (id) { try { return DriveApp.getFolderById(id); } catch (e) { } }
   var racine = null, rid = props.getProperty('RH_RACINE');
   if (rid) { try { racine = DriveApp.getFolderById(rid); } catch (e) { } }
-  if (!racine) { racine = DriveApp.createFolder('RRD – Ressources humaines (privé)'); props.setProperty('RH_RACINE', racine.getId()); }
+  if (!racine) { racine = DriveApp.createFolder(nomReseau_('RRD – Ressources humaines (privé)')); props.setProperty('RH_RACINE', racine.getId()); }
   var it = racine.getFoldersByName(sous), d = it.hasNext() ? it.next() : racine.createFolder(sous);
   props.setProperty(cle, d.getId()); return d;
 }

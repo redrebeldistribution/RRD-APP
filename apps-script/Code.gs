@@ -519,7 +519,7 @@ function setup() {
   var ss;
   if (props.getProperty('PRIVATE_SHEET_ID')) ss = SpreadsheetApp.openById(props.getProperty('PRIVATE_SHEET_ID'));
   else {
-    ss = SpreadsheetApp.create(PRIVATE_NAME);
+    ss = SpreadsheetApp.create(nomReseau_(PRIVATE_NAME));
     props.setProperty('PRIVATE_SHEET_ID', ss.getId());
   }
   props.setProperty('DSR_PRIVATE_SHEET_ID', ss.getId());   // utilisé par SyncDSR.gs
@@ -536,10 +536,10 @@ function setup() {
   if (def0 && ss.getSheets().length > 1) ss.deleteSheet(def0);
   cacheSS_ = ss;
   if (lire_(SHEETS.STATIONS).length === 0) {
-    STATIONS_INITIALES.forEach(function (s) { ajouter_(SHEETS.STATIONS, { code: s[0], nom: s[1], actif: 'TRUE' }); });
+    (reseau_().stations || STATIONS_INITIALES).forEach(function (s) { ajouter_(SHEETS.STATIONS, { code: s[0], nom: s[1], actif: 'TRUE' }); });   // m1.58 : stations du réseau de ce projet
   }
   if (!props.getProperty('PHOTOS_FOLDER_ID')) {
-    var f = DriveApp.createFolder('RRD – Rapports de fermeture – Photos (privé)');
+    var f = DriveApp.createFolder(nomReseau_('RRD – Rapports de fermeture – Photos (privé)'));
     props.setProperty('PHOTOS_FOLDER_ID', f.getId());
   }
   Logger.log('Feuille privée : ' + ss.getUrl());
@@ -560,7 +560,7 @@ function etatConfiguration_() {
     });
   } catch (e) { add(false, 'Lecture de la feuille privée'); }
   var trig = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'synchroniserDSR'; });
-  add(trig, 'Envoi vers Daily Station Reports installé (installerSyncDSR)');
+  if (liensRrd_()) add(trig, 'Envoi vers Daily Station Reports installé (installerSyncDSR)');
   return c;
 }
 
@@ -595,6 +595,7 @@ function envoyerResumeAuto() {
   }
   sh.appendRow([res.date.split('-').reverse().join('/'), Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm'), texteResume(res) + resumePhotos_(res.date), '', '']);
   SpreadsheetApp.flush();
+  if (!liensRrd_()) return;   // m1.58 : seul RRD passe par le projet des transferts de RRD
   var r = UrlFetchApp.fetch(URL_TRANSFERTS, { method: 'post', contentType: 'text/plain', payload: JSON.stringify({ action: 'resumeCourriel' }), muteHttpExceptions: true });
   Logger.log('Résumé du ' + res.date + ' : ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 200));
 }

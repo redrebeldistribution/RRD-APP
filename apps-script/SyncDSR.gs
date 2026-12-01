@@ -255,6 +255,7 @@ function dsrEmpreinte_(priv) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, parts.join('#'), Utilities.Charset.UTF_8));
 }
 function synchroniserDSR() {
+  if (!liensRrd_()) return 'pas de synchro DSR pour ce réseau';   // m1.58 : l'Activity Log est à RRD
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) return 'occupé';
   try {
@@ -469,6 +470,7 @@ function dsrAppliquerSurLigne_(dsr, n, ligne, nouvelles, gaz) {
  *                  dans l'archive). Si plusieurs lignes existent, la première est remplacée, les autres restent.
  */
 function dsrResoudreConflit(ref, choix) {
+  if (!liensRrd_()) throw new Error('pas de synchro DSR pour ce réseau');   // m1.58
   var lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     var priv = dsrClasseur_();
@@ -509,6 +511,7 @@ function dsrResoudreConflit(ref, choix) {
 
 /** Installe la synchro toutes les 10 minutes (une seule fois). */
 function installerSyncDSR() {
+  if (!liensRrd_()) return 'pas de synchro DSR pour ce réseau';   // m1.58
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'synchroniserDSR') ScriptApp.deleteTrigger(t);
   });

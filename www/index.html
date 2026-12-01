@@ -58,7 +58,7 @@
 </style>
 </head>
 <body>
-<div class="top"><img src="emblem.png" alt="" style="width:28px;height:28px;border-radius:50%"><b>RRD</b><span class="pill" id="net">…</span></div>
+<div class="top"><img src="emblem.png" alt="" style="width:28px;height:28px;border-radius:50%"><b id="marque">RRD</b><span class="pill" id="net">…</span></div>
 <div class="sect hidden" id="sect"><a class="on" href="index.html">📋 Rapports</a><a href="transfert.html">💸 Transferts</a><a href="#" id="sPhotos" class="hidden" onclick="ecranPhotos();phActualiser();return false">📷 Photos</a></div>
 <input type="file" id="phInput" accept="image/*" capture="environment" class="hidden" onchange="phPrise(this)">
 <input type="file" id="bdGalInput" accept="image/*" class="hidden" onchange="phPrise(this)">
@@ -82,7 +82,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="objectifs.js?v=2"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.46.0';
+var VERSION_APP = '1.47.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -149,7 +149,7 @@ var CFG = {
 var NAT = (window.Capacitor && Capacitor.Plugins) || {};
 /* Version web (iPhone, ordinateur) : direction, comptabilité, et une station qui doit utiliser un iPhone pour un temps (propriétaire, 28/11/2026). */
 var WEB = !(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
-var CLES_SURES = ['jeton', 'role', 'nom', 'station', 'api', 'appareil', 'init', 'init_le', 'champs', 'noms', 'fonctions'];
+var CLES_SURES = ['jeton', 'role', 'nom', 'station', 'api', 'appareil', 'init', 'init_le', 'champs', 'noms', 'fonctions', 'api_reseau', 'reseau'];   // m1.58 : un téléphone Kado doit garder l'adresse de son réseau
 function copieNative() {
   if (!NAT.Preferences) return;
   var o = {}; CLES_SURES.forEach(function (k) { var v = localStorage.getItem('rrd.' + k); if (v !== null) o[k] = v; });
@@ -205,8 +205,27 @@ function tous() { return tx('readonly', function (s) { return s.getAll(); }); }
 function sauver(r) { return tx('readwrite', function (s) { s.put(r); }).then(function () { return copieRapport(r); }); }
 
 /* ======================= Serveur ======================= */
-function api(action, extra) {
-  var url = (window.RRD_CONFIG && RRD_CONFIG.API_URL) || CFG.get('api', '');   // l'adresse du bureau vient de l'application, elle n'est plus saisie
+/* m1.58 (propriétaire, 01/12/2026) : plusieurs réseaux de stations dans la même application (RRD, Kado…). Chaque réseau a son serveur.
+ * À l'enregistrement, le téléphone essaie les serveurs de config.js (RESEAUX) ; celui qui connaît le code devient le serveur du téléphone.
+ * Un téléphone déjà enregistré sans réseau noté reste sur le serveur de RRD (API_URL), comme avant. */
+function reseauxListe() {
+  var c = window.RRD_CONFIG || {}, l = Array.isArray(c.RESEAUX) ? c.RESEAUX.filter(function (x) { return x && x.url; }) : [];
+  return l.length ? l : [{ id: 'RRD', url: c.API_URL || CFG.get('api', '') }];
+}
+function apiUrl() { return CFG.get('api_reseau', '') || (window.RRD_CONFIG && RRD_CONFIG.API_URL) || CFG.get('api', ''); }
+function reseauInfo() { return CFG.get('reseau', null) || { id: 'RRD', nom: 'Red Rebel Distribution', court: 'RRD', chat: 1, transferts: 1 }; }
+function reseauA(k) { return reseauInfo()[k] !== 0; }   // chat, transferts : ouverts sauf si le serveur du réseau dit 0
+function reseauNoter(r) {
+  if (!r || !r.id) return;
+  var avant = JSON.stringify(CFG.get('reseau', null)); CFG.set('reseau', r);
+  if (JSON.stringify(r) !== avant) reseauMarque();
+}
+function reseauMarque() {   // nom du réseau en haut de l'écran et dans l'onglet du navigateur
+  var r = reseauInfo(), b = $('marque'); if (b) b.textContent = r.court || 'RRD'; document.title = r.court || 'RRD';
+  if (typeof sectMaj === 'function' && $('sect')) try { sectMaj(); } catch (e) { }
+}
+function api(action, extra, urlForcee) {
+  var url = urlForcee || apiUrl();   // l'adresse du bureau vient de l'application (ou du réseau trouvé à l'enregistrement), elle n'est plus saisie
   if (!url) return Promise.reject({ erreur: 'Adresse du serveur manquante.', code: 'CONFIG', reseau: false });
   var body = Object.assign({ action: action, jeton: CFG.get('jeton', '') }, extra || {});
   var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 60000);
@@ -215,6 +234,7 @@ function api(action, extra) {
     .then(function (txt) {
       var j; try { j = JSON.parse(txt); } catch (e) { throw { erreur: 'Réponse illisible du serveur.', reseau: true }; }
       if (!j.ok) throw { erreur: j.erreur, code: j.code || '', reseau: j.code === 'SERVEUR', controles: j.controles || null };
+      if (!urlForcee && j.data && j.data.reseau) reseauNoter(j.data.reseau);
       return j.data;
     }, function () { clearTimeout(t); throw { erreur: 'Pas de connexion.', reseau: true }; });
 }
@@ -263,7 +283,7 @@ function fondElements() {
 function fondAligner() {
   if (!fondOk()) return Promise.resolve();
   if (FOND.cours) { FOND.encore = true; return FOND.cours; }
-  var F = NAT.RrdFond, url = (window.RRD_CONFIG && RRD_CONFIG.API_URL) || CFG.get('api', '');
+  var F = NAT.RrdFond, url = apiUrl();
   var travail = F.regler({ url: url, jeton: CFG.get('jeton', '') }).then(function () { return Promise.all([F.etat(), fondElements()]); }).then(function (x) {
     var la = {}, faits = {}, veut = {}, ops = [];
     (x[0].attente || []).forEach(function (id) { la[id] = 1; }); (x[0].faits || []).forEach(function (id) { faits[id] = 1; });
@@ -349,12 +369,12 @@ function stationCode() { return (CFG.get('station', {}) || {}).code; }
 /* m1.48 (propriétaire, 29/11/2026) : chaque code de station a ses fonctions, cochées par la direction (rapport, vente, transferts, bordereaux, photos).
  * Sans liste reçue du serveur (ancien code) : comme avant, tout sauf la caisse (la caisse suit alors la liste de vente.js). Le serveur refuse aussi le reste. */
 function fonctionsTel() { var i = S.init || CFG.get('init', null) || {}, l = Array.isArray(i.fonctions) ? i.fonctions : CFG.get('fonctions', null); return Array.isArray(l) ? l : null; }
-function fonc(f) { if (CFG.get('role', '') || !CFG.get('jeton', '')) return false; var l = fonctionsTel(); return l ? l.indexOf(f) >= 0 : f !== 'vente'; }
+function fonc(f) { if (CFG.get('role', '') || !CFG.get('jeton', '')) return false; if (f === 'transferts' && !reseauA('transferts')) return false; var l = fonctionsTel(); return l ? l.indexOf(f) >= 0 : f !== 'vente'; }
 function transfertsSeuls() { var l = fonctionsTel(); return !CFG.get('role', '') && !!l && l.length === 1 && l[0] === 'transferts'; }
 function sectMaj() {   // onglets du haut d'un téléphone de station
   var a = $('sect').firstChild, st = !!CFG.get('jeton', '') && !CFG.get('role', ''); if (!a) return;   // direction et autres : onglets habituels
   a.textContent = !st || fonc('rapport') ? '📋 Rapports' : '🏠 Accueil';
-  a.nextSibling.style.display = !st || fonc('transferts') ? '' : 'none';
+  a.nextSibling.style.display = (!st || fonc('transferts')) && reseauA('transferts') ? '' : 'none';
 }
 
 function view(html, barHtml, ecran) {
@@ -387,7 +407,21 @@ function enregistrer() {
   var b = $('bEnr'); b.disabled = true; b.textContent = 'Enregistrement…';
   var id = CFG.get('appareil', '') || ('A' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)); CFG.set('appareil', id);
   var ids = [id]; if (S.idFixe && S.idFixe !== id) ids.push(S.idFixe);
-  api('enregistrer', { web: WEB, code: code, appareil_id: ids.join('|'), modele: navigator.userAgent.slice(0, 80) }).then(function (d) {
+  var corps = { web: WEB, code: code, appareil_id: ids.join('|'), modele: navigator.userAgent.slice(0, 80) };
+  /* m1.58 : chaque réseau est essayé en même temps ; « code inconnu » d'un serveur veut dire « essayer le suivant ».
+   * Une autre erreur (pas de connexion, code désactivé…) passe avant « code inconnu ». */
+  var liste = reseauxListe();
+  Promise.all(liste.map(function (r) {
+    return api('enregistrer', corps, r.url).then(function (d) { return { ok: true, d: d, url: r.url }; }, function (e) { return { ok: false, e: e }; });
+  })).then(function (rep) {
+    var bon = rep.filter(function (x) { return x.ok; })[0];
+    if (bon) return bon;
+    var autre = rep.filter(function (x) { return x.e && x.e.code !== 'CODE'; })[0] || rep[0];
+    throw autre.e;
+  }).then(function (bon) {
+    var d = bon.d;
+    if (bon.url !== ((window.RRD_CONFIG && RRD_CONFIG.API_URL) || '')) CFG.set('api_reseau', bon.url); else CFG.del('api_reseau');
+    CFG.set('reseau', d.reseau || null); CFG.del('init'); S.init = null; CFG.del('chatAuth'); CFG.del('chatMoi'); reseauMarque();
     CFG.set('jeton', d.jeton);
     if (d.role) { CFG.set('role', d.role); CFG.set('nom', d.nom); if (d.role === 'transferts') return location.replace('transfert.html'); if (d.role === 'camion') { CFG.set('camion', d.camion || {}); CFG.del('camInit'); return demarrerCamion(); } if (d.role === 'magasin') { CFG.set('magasin', d.magasin || {}); CFG.del('magInit'); return demarrerMagasin(); } return demarrerDirection(); }
     CFG.set('role', ''); CFG.set('station', d.station); CFG.set('fonctions', Array.isArray(d.fonctions) ? d.fonctions : null);
@@ -826,6 +860,10 @@ var PH_HEURES = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16];   // heures comptées (ra
 var PH_VUES = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];   // heures montrées : de 5 h à 20 h, une photo prise y est marquée même si l'heure n'est pas comptée
 var PH_NOMS = { COMPTEUR: 'compteur', STATION: 'station', CITERNE: 'citerne', JAUGE_OUV: 'manomètre ouverture', JAUGE_FER: 'manomètre fermeture', BORDEREAU: 'bordereau' };
 var BD_BENEF = ['Haiti Propane', 'SODIGAZ', 'Compte Red Rebel', 'Autre'];
+function bdBenef() {   // m1.58 : la liste vient du serveur du réseau ; sans elle (ancien serveur), la liste de RRD
+  var i = S.init || CFG.get('init', null) || CFG.get('camInit', null) || {};
+  return Array.isArray(i.benef) && i.benef.length ? i.benef : BD_BENEF;
+}
 var PDB = null, PH = { type: '', serveur: null, envoi: false, attente: null };
 function pdb() {
   if (PDB) return Promise.resolve(PDB);
@@ -963,7 +1001,7 @@ function phEcranBordereau() {
     '<label>Montant écrit sur le bordereau (comme sur le papier de la banque)</label><input id="bdMt" inputmode="decimal" autocomplete="off" placeholder="seulement les chiffres" oninput="bdConv()">' +
     '<label>Monnaie</label><select id="bdDev" onchange="bdConv()"><option value="HTG">Gourdes (HTG)</option><option value="USD">Dollars US (USD)</option></select>' +
     '<div class="note" id="bdHtd">La banque écrit en gourdes (HTG). Le rapport compte en HTD : 5 HTG = 1 HTD.</div>' +
-    '<label>Dépôt fait pour</label><select id="bdBen">' + BD_BENEF.map(function (b) { return '<option>' + esc(b) + '</option>'; }).join('') + '</select>' +
+    '<label>Dépôt fait pour</label><select id="bdBen">' + bdBenef().map(function (b) { return '<option>' + esc(b) + '</option>'; }).join('') + '</select>' +
     '<label>Date du dépôt</label><input type="date" id="bdDate" value="' + r.date + '" max="' + r.date + '">' +
     '<label>N° du bordereau (facultatif)</label><input id="bdNum" autocomplete="off">' +
     '<label>Note (facultatif)</label><input id="bdNote" autocomplete="off"' + (r.galerie ? ' maxlength="60"' : '') + '>',
@@ -1259,7 +1297,7 @@ function cmRapport(date) {
     h += '<label for="crEmp">Employés du camion (chauffeur et aides) *</label><input id="crEmp" autocomplete="off" value="' + esc(CFG.get('camEmp', '')) + '" placeholder="ex. Paul Michel, Jean Rose">' +
       '<h2>Où est l\'argent de la journée ? *</h2><p class="mut">Remplissez chaque case où il y a de l\'argent (' + esc(devA(cmDev())) + '), avec le nom de la personne qui l\'a. Aucun argent aujourd\'hui : écrivez 0 dans « Gardé en main ».</p>' +
       '<div class="card"><b>🏦 Déposé à la banque</b><label for="crDep">Montant déposé</label><input id="crDep" inputmode="decimal" autocomplete="off" placeholder="seulement les chiffres" oninput="crTotal()">' +
-        '<label for="crDepPour">Dépôt fait pour</label><select id="crDepPour">' + BD_BENEF.map(function (b) { return '<option>' + esc(b) + '</option>'; }).join('') + '</select>' +
+        '<label for="crDepPour">Dépôt fait pour</label><select id="crDepPour">' + bdBenef().map(function (b) { return '<option>' + esc(b) + '</option>'; }).join('') + '</select>' +
         '<label for="crDepPar">Déposé par (nom)</label><input id="crDepPar" autocomplete="off" maxlength="60"></div>' +
       '<div class="card"><b>🏢 Remis au bureau</b><label for="crBur">Montant remis</label><input id="crBur" inputmode="decimal" autocomplete="off" placeholder="seulement les chiffres" oninput="crTotal()">' +
         '<label for="crBurQui">Reçu par (nom de la personne du bureau)</label><input id="crBurQui" autocomplete="off" maxlength="60"></div>' +
@@ -2987,6 +3025,7 @@ window.addEventListener('online', function () { synchroniser(false, 2 * 60000); 
 document.addEventListener('visibilitychange', function () { if (!document.hidden) synchroniser(false, 2 * 60000); });
 setTimeout(function () { setInterval(function () { synchroniser(); }, 2 * 60 * 1000); }, Math.floor(Math.random() * 60000));   // décalage au hasard : les téléphones n'appellent pas tous à la même seconde
 S.init = CFG.get('init', null);
+reseauMarque();
 majNet('○ hors ligne');
 /* ======================= Mises à jour automatiques ======================= */
 /* ======================= Chat en direct (m1.33, demande du propriétaire du 27/11/2026) =======================
@@ -2997,7 +3036,7 @@ majNet('○ hors ligne');
 var CH = { etat: 'arret', moi: null, auth: null, es: {}, general: {}, fils: {}, prive: {}, membres: {}, ouvert: '', err: '', att: 0, minuterie: null };
 var FB_URL = 'https://rrd-app-94e2c-default-rtdb.firebaseio.com/';
 function chCle() { return (window.RRD_CONFIG && RRD_CONFIG.FIREBASE_KEY) || ''; }
-function chPossible() { var r = CFG.get('role', ''); return !!CFG.get('jeton', '') && r !== 'transferts' && !!chCle() && typeof EventSource !== 'undefined'; }
+function chPossible() { var r = CFG.get('role', ''); return !!CFG.get('jeton', '') && r !== 'transferts' && reseauA('chat') && !!chCle() && typeof EventSource !== 'undefined'; }
 function chPost(url, corps, type) { return fetch(url, { method: 'POST', headers: { 'Content-Type': type || 'application/json' }, body: corps }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); }); }
 function chNouveau() {
   return chPost('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + chCle(), JSON.stringify({ returnSecureToken: true })).then(function (x) {
