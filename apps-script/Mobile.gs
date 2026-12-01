@@ -1051,7 +1051,7 @@ function photoVoir_(p) {
  * Une ligne par bordereau dans l'onglet « Bordereaux (app) », photo dans un dossier Drive privé. Rien n'est envoyé aux fournisseurs d'ici.
  */
 var BD_ONGLET = 'Bordereaux (app)';
-var BD_ENTETES = ['date_depot', 'station', 'montant', 'devise', 'beneficiaire', 'numero', 'note', 'pris_le', 'recu_le', 'fichier_id', 'appareil', 'cid'];
+var BD_ENTETES = ['date_depot', 'station', 'montant', 'devise', 'beneficiaire', 'numero', 'note', 'pris_le', 'recu_le', 'fichier_id', 'appareil', 'cid', 'lieu'];   // m1.58 : lieu (où le dépôt est fait), colonne ajoutée à la fin
 var BD_BENEF = ['Haiti Propane', 'SODIGAZ', 'Compte Red Rebel', 'Autre'];
 var BD_DEVISES = ['HTG', 'USD'];
 function bdLire_(max) {
@@ -1059,9 +1059,13 @@ function bdLire_(max) {
   if (!sh || sh.getLastRow() < 2) return [];
   var n = sh.getLastRow(), from = Math.max(2, n - (max || 5000) + 1);
   return sh.getRange(from, 1, n - from + 1, BD_ENTETES.length).getValues().map(function (r) {
-    return { date_depot: phJour_(r[0]), station: String(r[1]), montant: Number(r[2]) || 0, devise: String(r[3]), beneficiaire: String(r[4]), numero: String(r[5] || ''), note: String(r[6] || ''),
+    var lieu = String(r[12] || '');   // m1.58 : écrit par la station (Kado) ; montré avec le bénéficiaire partout où le bureau voit le bordereau
+    return { date_depot: phJour_(r[0]), station: String(r[1]), montant: Number(r[2]) || 0, devise: String(r[3]), beneficiaire: String(r[4]) + (lieu ? ' — déposé à ' + lieu : ''), lieu: lieu, numero: String(r[5] || ''), note: String(r[6] || ''),
       pris_le: phTexte_(r[7]), recu_le: phTexte_(r[8]), fichier_id: String(r[9]), appareil: String(r[10]), cid: String(r[11]) };
   });
+}
+function bdTexte_(v, max) {   // texte libre d'une station : une ligne, jamais une formule
+  return String(v === undefined || v === null ? '' : v).replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[=+\-@]+/, '').trim().slice(0, max);
 }
 function bordereau_(app, p) {
   if (app.role || !app.station) throw new UserError('Les bordereaux se font depuis le téléphone de la station.', 'FORBIDDEN');
@@ -1075,7 +1079,12 @@ function bordereau_(app, p) {
   var mt = phNombre_(p.montant);
   if (!mt || !(Number(mt) > 0)) throw new UserError('Montant du bordereau illisible. Écrivez seulement les chiffres.');
   var devise = BD_DEVISES.indexOf(String(p.devise)) >= 0 ? String(p.devise) : 'HTG';
-  var benef = reseau_().benef.indexOf(String(p.beneficiaire)) >= 0 ? String(p.beneficiaire) : 'Autre';
+  var benef, lieu = '';
+  if (reseau_().benef_libre) {   // m1.58 (Kado) : pour qui et où, écrits par la station
+    benef = bdTexte_(p.beneficiaire, 60); lieu = bdTexte_(p.lieu, 80);
+    if (!benef) throw new UserError('Écrivez pour qui le dépôt est fait.');
+    if (!lieu) throw new UserError('Écrivez où le dépôt est fait (banque, agent, lieu).');
+  } else benef = reseau_().benef.indexOf(String(p.beneficiaire)) >= 0 ? String(p.beneficiaire) : 'Autre';
   var recu = new Date(), auj = Utilities.formatDate(recu, TZ, 'yyyy-MM-dd'), pris = new Date(Number(p.pris_ms) || 0);
   if (!(pris.getTime() > 0) || pris.getTime() > recu.getTime() + 10 * 60000) pris = recu;
   var date = String(p.date_depot || ''), note = String(p.note || '').slice(0, 200);
@@ -1085,6 +1094,7 @@ function bordereau_(app, p) {
   try {
     var sh = ss_().getSheetByName(BD_ONGLET);
     if (!sh) { sh = ss_().insertSheet(BD_ONGLET); sh.appendRow(BD_ENTETES); sh.setFrozenRows(1); }
+    if (lieu && String(sh.getRange(1, 13).getValue()) !== 'lieu') sh.getRange(1, 13).setValue('lieu');   // m1.58 : en-tête de la nouvelle colonne
     var n = sh.getLastRow();
     if (n > 1) {
       var from = Math.max(2, n - 1999), cids = sh.getRange(from, 12, n - from + 1, 1).getValues();
@@ -1094,7 +1104,7 @@ function bordereau_(app, p) {
     var f = phDossier_(st, date, 'BD', 'RRD – Bordereaux de dépôt (app, privé)').createFile(Utilities.newBlob(octets, 'image/jpeg', nomF));
     f.setDescription('Bordereau de dépôt (application RRD) — ' + st.nom + ' — ' + mt + ' ' + devise + ' — ' + benef + ' — ' + cid);
     sh.appendRow([date, st.code, Number(mt), devise, benef, String(p.numero || '').slice(0, 40), note, Utilities.formatDate(pris, TZ, 'yyyy-MM-dd HH:mm:ss'),
-      Utilities.formatDate(recu, TZ, 'yyyy-MM-dd HH:mm:ss'), f.getId(), app.id, cid]);
+      Utilities.formatDate(recu, TZ, 'yyyy-MM-dd HH:mm:ss'), f.getId(), app.id, cid].concat(lieu ? [lieu] : []));
     return { recu: true, cid: cid };
   } finally { lock.releaseLock(); }
 }

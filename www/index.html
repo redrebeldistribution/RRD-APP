@@ -250,7 +250,7 @@ function fondId(cid) { return String(cid).replace(/[^A-Za-z0-9-]/g, '-').slice(0
 function rapCorps(r) { var payload = {}; Object.keys(r).forEach(function (k) { if (['statut', 'cree_le', 'erreur', 'vu', 'recu_le', 'station', 'controles'].indexOf(k) < 0) payload[k] = r[k]; }); return ['envoyer', { payload: payload }]; }
 function phCorps(r) {
   return r.genre === 'bordereau'
-    ? ['bordereau', { payload: { cid: r.cid, pris_ms: r.pris_ms, photo: r.photo, montant: r.montant, devise: r.devise, beneficiaire: r.beneficiaire, numero: r.numero, note: r.note, date_depot: r.date_depot } }]
+    ? ['bordereau', { payload: { cid: r.cid, pris_ms: r.pris_ms, photo: r.photo, montant: r.montant, devise: r.devise, beneficiaire: r.beneficiaire, lieu: r.lieu || '', numero: r.numero, note: r.note, date_depot: r.date_depot } }]
     : ['photo', { payload: { cid: r.cid, type: r.type, pris_ms: r.pris_ms, compteur: r.compteur, photo: r.photo } }];
 }
 function cmCorps(r) {
@@ -932,7 +932,7 @@ function ecranPhotos(msg) {
     var bds = l.filter(function (r) { return r.genre === 'bordereau' && r.date === now.date && r.statut !== 'rejete'; });
     if (fb) h += (fp ? '<h2>Bordereau de dépôt</h2>' : '') + '<button style="width:100%" onclick="phPrendre(\'BORDEREAU\')">📷 Prendre le bordereau en photo</button>' +
       '<p class="mut center" style="margin:10px 0 0">Photo déjà dans le téléphone ? <a href="#" onclick="phPrendre(\'BORDEREAU\',\'PHOTOS\');return false">Choisir dans la galerie</a> (une explication sera demandée)</p>';
-    if (fb && bds.length) h += '<div class="note">' + bds.map(function (r) { return (r.statut === 'envoye' ? '✓ ' : '⏳ ') + fmt(Number(r.montant)) + ' ' + esc(devA(r.devise)) + ' — ' + esc(r.beneficiaire) + (r.galerie ? ' · galerie' : '') + (r.statut === 'envoye' ? ' (reçu par le bureau)' : ' (en attente de signal)'); }).join('<br>') + '</div>';
+    if (fb && bds.length) h += '<div class="note">' + bds.map(function (r) { return (r.statut === 'envoye' ? '✓ ' : '⏳ ') + fmt(Number(r.montant)) + ' ' + esc(devA(r.devise)) + ' — ' + esc(r.beneficiaire) + (r.lieu ? ' — ' + esc(r.lieu) : '') + (r.galerie ? ' · galerie' : '') + (r.statut === 'envoye' ? ' (reçu par le bureau)' : ' (en attente de signal)'); }).join('<br>') + '</div>';
     if (fp) h += '<h2>Aujourd\'hui</h2><table><tr><th>Heure</th>' + PH_TYPES.map(function (t) { return '<th class="center">' + t[2] + '</th>'; }).join('') + '</tr>' + vues.map(function (hh) {
       var e = etat[hh] || {}, passee = now.heure > hh && comptees.indexOf(hh) >= 0;
       return '<tr' + (hh === now.heure ? ' style="font-weight:700"' : '') + '><td>' + hh + ' h</td>' + PH_TYPES.map(function (t) {
@@ -1001,7 +1001,10 @@ function phEcranBordereau() {
     '<label>Montant écrit sur le bordereau (comme sur le papier de la banque)</label><input id="bdMt" inputmode="decimal" autocomplete="off" placeholder="seulement les chiffres" oninput="bdConv()">' +
     '<label>Monnaie</label><select id="bdDev" onchange="bdConv()"><option value="HTG">Gourdes (HTG)</option><option value="USD">Dollars US (USD)</option></select>' +
     '<div class="note" id="bdHtd">La banque écrit en gourdes (HTG). Le rapport compte en HTD : 5 HTG = 1 HTD.</div>' +
-    '<label>Dépôt fait pour</label><select id="bdBen">' + bdBenef().map(function (b) { return '<option>' + esc(b) + '</option>'; }).join('') + '</select>' +
+    (reseauInfo().benef_libre   // m1.58 (Kado) : la station écrit pour qui et où ; la liste du serveur sert de suggestions
+      ? '<label>Dépôt fait pour (qui)</label><input id="bdBen" list="bdBenL" autocomplete="off" maxlength="60"><datalist id="bdBenL">' + bdBenef().map(function (b) { return '<option value="' + esc(b) + '">'; }).join('') + '</datalist>' +
+        '<label>Déposé où (banque, agent, lieu)</label><input id="bdLieu" autocomplete="off" maxlength="80">'
+      : '<label>Dépôt fait pour</label><select id="bdBen">' + bdBenef().map(function (b) { return '<option>' + esc(b) + '</option>'; }).join('') + '</select>') +
     '<label>Date du dépôt</label><input type="date" id="bdDate" value="' + r.date + '" max="' + r.date + '">' +
     '<label>N° du bordereau (facultatif)</label><input id="bdNum" autocomplete="off">' +
     '<label>Note (facultatif)</label><input id="bdNote" autocomplete="off"' + (r.galerie ? ' maxlength="60"' : '') + '>',
@@ -1018,7 +1021,10 @@ function phValiderBordereau() {
   var ex = r.galerie ? String($('bdGal').value || '').replace(/\s+/g, ' ').trim() : '';
   if (r.galerie && ex.length < 5) return alerte('Expliquez pourquoi la photo vient de la galerie et n\'a pas été prise maintenant.');
   if (mt === null || !(mt > 0)) return alerte('Écrivez le montant du bordereau, seulement les chiffres (ex. 125000).');
-  r.montant = String(mt); r.devise = $('bdDev').value; r.beneficiaire = $('bdBen').value; r.date_depot = $('bdDate').value || r.date;
+  var ben = String($('bdBen').value || '').replace(/\s+/g, ' ').trim(), lieu = $('bdLieu') ? String($('bdLieu').value || '').replace(/\s+/g, ' ').trim() : '';
+  if ($('bdLieu') && !ben) return alerte('Écrivez pour qui le dépôt est fait.');
+  if ($('bdLieu') && !lieu) return alerte('Écrivez où le dépôt est fait (banque, agent, lieu).');
+  r.montant = String(mt); r.devise = $('bdDev').value; r.beneficiaire = ben; r.lieu = lieu; r.date_depot = $('bdDate').value || r.date;
   r.numero = String($('bdNum').value || '').trim(); r.note = String($('bdNote').value || '').trim();
   if (r.galerie) r.note = (BD_GALERIE + ex + (r.note ? ' — ' + r.note : '')).slice(0, 200);   // l'explication voyage dans la note : le bureau la voit dans la feuille et dans l'onglet Bordereaux
   PH.attente = null; phGarder(r);

@@ -17,13 +17,16 @@ var RESEAUX_ = {
     chat: true,         // chat (base Firebase de RRD)
     transferts: true,   // écran des transferts (serveur des transferts de RRD)
     rappels: true,      // rappels automatiques en créole (textes approuvés pour RRD)
-    benef: ['Haiti Propane', 'SODIGAZ', 'Compte Red Rebel', 'Autre']
+    benef: ['Haiti Propane', 'SODIGAZ', 'Compte Red Rebel', 'Autre'],
+    benef_libre: false   // bordereau : « Dépôt fait pour » choisi dans la liste
   },
   KADO: {
     id: 'KADO', nom: 'Kado', court: 'Kado',
     liens_rrd: false, chat: false, transferts: false,
     rappels: false,     // aucun texte créole n'est envoyé aux stations Kado sans accord du propriétaire
-    benef: ['Autre'],   // bénéficiaires des bordereaux de Kado : à confirmer par le propriétaire
+    /* Propriétaire (01/12/2026) : l'argent de Kado passe surtout par les transferts ; la station écrit elle-même pour qui et où le dépôt est fait.
+     * benef ne sert que de suggestions sous la case. */
+    benef: ['Transferts'], benef_libre: true,
     stations: [['GON1', 'Kado Gonaïbo'], ['GON2', 'Kado Détours Laborde'], ['GON3', 'Kado Route Datte']]
   }
 };
@@ -41,7 +44,7 @@ function liensRrd_() { return !!reseau_().liens_rrd; }
 /** Ce que le téléphone a besoin de savoir de son réseau (nom affiché, écrans à montrer). */
 function reseauPublic_() {
   var r = reseau_();
-  return { id: r.id, nom: r.nom, court: r.court, chat: r.chat ? 1 : 0, transferts: r.transferts ? 1 : 0 };
+  return { id: r.id, nom: r.nom, court: r.court, chat: r.chat ? 1 : 0, transferts: r.transferts ? 1 : 0, benef_libre: r.benef_libre ? 1 : 0 };
 }
 
 /** « RRD – Photos horaires (app, privé) » devient « Kado – Photos horaires (app, privé) » sur le serveur de Kado. */
