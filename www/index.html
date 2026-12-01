@@ -2093,6 +2093,7 @@ function exporterCsv() {
 
 function entete() {
   var tabs = [['alertes', '🚨 Alertes'], ['rapports', 'Rapports'], ['analyse', '📊 Analyse'], ['resume', 'Résumé du jour'], ['photos', '📷 Photos'], ['bordereaux', '🧾 Bordereaux'], ['stock', IC_CITERNE + ' Stock'], ['camion', '🚚 Camion'], ['livrer', '🧭 À livrer'], ['argent', '💵 Argent'], ['messages', '✉️ Messages'], ['chat', '💬 Chat'], ['demandes', '📝 Demandes'], ['honneur', '🏅 À l\'honneur'], ['rh', '👥 RH'], ['ventes', '🧾 Ventes'], ['objectifs', '🎯 Objectifs'], ['magasin', '📦 Magasin'], ['prix', 'Prix']];
+  if (reseauInfo().id !== 'RRD') tabs = tabs.filter(function (t) { return ['chat', 'demandes', 'honneur', 'livrer'].indexOf(t[0]) < 0; });   // m1.58 : chat, site redrebel.us et livraisons VRAC sont à RRD
   if (D.utilisateur.role === 'management') tabs.push(['appareils', 'Téléphones']);
   return '<h1>Tableau de bord</h1><div class="sub">' + esc(D.utilisateur.nom) + ' · ' + (D.utilisateur.role === 'management' ? 'Direction' : 'Comptabilité') + ' · montants en ' + DEV + ' · <a href="#" onclick="changerCode();return false">Changer de code</a></div>' +
     '<div class="mut">Version ' + VERSION_APP + ' (build ' + (window.RRD_BUILD || 0) + ')' + (S.majPrete ? ' — <b>mise à jour ' + esc(S.majPrete) + ' prête : fermez l\'application puis rouvrez-la</b>' : S.majErreur ? ' — mise à jour impossible : ' + esc(S.majErreur) : '') + '</div>' +
