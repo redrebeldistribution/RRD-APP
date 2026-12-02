@@ -14,7 +14,8 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.63';
+var MOBILE_VERSION = 'm1.64';
+/* m1.64 (propriétaire 02/12/2026) : pointage des employés avec selfie et GPS, sur tous les téléphones de station et de camion (fichier Pointage.gs). */
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -139,7 +140,7 @@ function apiMobile_(action, b) {
     var app = appareil_(b.jeton);
     var payload = b.payload || {};
     switch (action) {
-      case 'init': var ini = initMobile_(app); ini.reseau = reseauPublic_(); ini.benef = reseau_().benef; return ok_(ini);   // m1.58
+      case 'init': var ini = initMobile_(app); ini.reseau = reseauPublic_(); ini.benef = reseau_().benef; try { var pti = ptInit_(app); if (pti) ini.pt = pti; } catch (ePt) { console.error(ePt && ePt.stack || ePt); } return ok_(ini);   // m1.64 : pointage   // m1.58
       case 'envoyer': return ok_(envoyerMobile_(app, payload));
       case 'photo': return ok_(photoHoraire_(app, payload));
       case 'photos': return ok_(photosStation_(app));
@@ -157,6 +158,7 @@ function apiMobile_(action, b) {
       case 'vente': return ok_(venteMobile_(app, payload));
       case 'magasin': return ok_(magasin_(app, payload));          // m1.50 : téléphone du magasin
       case 'equipement': return ok_(equipement_(app, payload));    // m1.50 : station ou camion (essai : TST et camion test)
+      case 'pointer': return ok_(pointer_(app, payload));          // m1.64 : pointage des employés (station ou camion)
       case 'dir': return ok_(direction_(app, String(b.sous_action || ''), payload));
       default: throw new UserError('Action inconnue.');
     }
@@ -768,6 +770,10 @@ function direction_(app, sous, p) {
     case 'rhEvenementAnnuler': exiger_(ctx, ['management']); return rhEvenementAnnuler_(ctx, p);
     case 'rhDossier': exiger_(ctx, ['management', 'accounting']); return rhDossier_(ctx, p);
     case 'rhFichier': exiger_(ctx, ['management', 'accounting']); return rhFichier_(p);
+    case 'pointage': exiger_(ctx, ['management', 'accounting']); return pointageBureau_(p);   // m1.64
+    case 'pointageDecider': exiger_(ctx, ['management']); return pointageDecider_(ctx, p);
+    case 'pointageLieu': exiger_(ctx, ['management']); return pointageLieu_(ctx, p);
+    case 'pointagePhoto': exiger_(ctx, ['management', 'accounting']); return pointagePhoto_(p);
     default: throw new UserError('Action inconnue.');
   }
 }

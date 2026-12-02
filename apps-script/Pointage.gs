@@ -1,0 +1,246 @@
+/* ============================ Pointage des employés (m1.64, propriétaire 02/12/2026) ============================
+ * Décisions du propriétaire (02/12/2026) :
+ *  - chaque employé pointe son arrivée et son départ sur le téléphone de la station ou du camion : son nom, un selfie pris
+ *    maintenant (jamais la galerie), l'heure et la position GPS ;
+ *  - « sur place » = 100 m autour de la station. Si le GPS du téléphone est trop imprécis pour le dire (précision plus large
+ *    que 100 m), le pointage est marqué « position imprécise », jamais « hors station » ;
+ *  - hors station, sans GPS, ou pointage oublié rattrapé plus tard : l'employé écrit une raison et la direction confirme ou refuse ;
+ *  - en marche partout en même temps (toutes les stations et tous les camions).
+ * Une ligne par pointage dans l'onglet « Pointage » de la feuille privée ; selfie dans un dossier Drive privé.
+ * La position de chaque station est dans l'onglet « Pointage – lieux » : la direction l'enregistre dans l'onglet Pointage du
+ * tableau de bord (à partir d'un pointage fait à la station). Tant qu'elle manque, la distance n'est pas contrôlée.
+ * Rien n'est jamais supprimé : un refus garde la ligne avec son statut.
+ */
+var PT_ONGLET = 'Pointage';
+var PT_ENTETES = ['cid', 'date', 'heure', 'pris_le', 'recu_le', 'lieu', 'employe_id', 'employe', 'sens', 'oubli', 'heure_declaree', 'lat', 'lon', 'precision_m',
+  'distance_m', 'gps', 'motif', 'statut', 'decide_par', 'decide_le', 'decision_note', 'fichier_id', 'appareil', 'note'];
+var PT_LIEUX = 'Pointage – lieux';
+var PT_LIEUX_ENTETES = ['lieu', 'lat', 'lon', 'regle_par', 'regle_le', 'source'];
+var PT_RAYON = 100;            // mètres (propriétaire, 02/12/2026)
+var PT_MAX_OCTETS = 1200000;
+var PT_GPS_LIB = { ok: 'sur place', hors: 'hors station', imprecis: 'position imprécise', absent: 'sans GPS', camion: 'camion', inconnu: 'position de la station pas encore enregistrée' };
+
+function ptFeuille_() {
+  var sh = ss_().getSheetByName(PT_ONGLET);
+  if (!sh) {
+    sh = ss_().insertSheet(PT_ONGLET);
+    sh.getRange(1, 1, sh.getMaxRows(), PT_ENTETES.length).setNumberFormat('@');
+    sh.appendRow(PT_ENTETES); sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function ptLieuxFeuille_() {
+  var sh = ss_().getSheetByName(PT_LIEUX);
+  if (!sh) { sh = ss_().insertSheet(PT_LIEUX); sh.getRange(1, 1, sh.getMaxRows(), PT_LIEUX_ENTETES.length).setNumberFormat('@'); sh.appendRow(PT_LIEUX_ENTETES); sh.setFrozenRows(1); }
+  return sh;
+}
+function ptLire_(max) {
+  var sh = ptFeuille_(), n = sh.getLastRow();
+  if (n < 2) return [];
+  var from = max ? Math.max(2, n - max + 1) : 2;
+  return sh.getRange(from, 1, n - from + 1, PT_ENTETES.length).getValues().map(function (r, i) {
+    var o = { ligne: from + i };
+    PT_ENTETES.forEach(function (k, j) { o[k] = r[j] instanceof Date ? phTexte_(r[j]) : String(r[j] === null ? '' : r[j]); });
+    return o;
+  }).filter(function (o) { return o.cid; });
+}
+function ptLieux_() {
+  var o = {};
+  camLignes_(ptLieuxFeuille_(), PT_LIEUX_ENTETES.length).forEach(function (r) {
+    var l = String(r[0] || '').trim().toUpperCase(), lat = Number(r[1]), lon = Number(r[2]);
+    if (l && isFinite(lat) && isFinite(lon) && (lat || lon)) o[l] = { lat: lat, lon: lon, regle_par: String(r[3] || ''), regle_le: r[4] instanceof Date ? phTexte_(r[4]) : String(r[4] || '') };
+  });
+  return o;
+}
+function ptDistance_(a, b, c, d) {   // mètres entre deux points GPS
+  var R = 6371000, r = Math.PI / 180, dl = (c - a) * r, dn = (d - b) * r;
+  var x = Math.sin(dl / 2) * Math.sin(dl / 2) + Math.cos(a * r) * Math.cos(c * r) * Math.sin(dn / 2) * Math.sin(dn / 2);
+  return Math.round(2 * R * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x)));
+}
+/** Classement de la position d'un pointage. Même règle sur le téléphone (pour demander la raison) et ici (qui décide). */
+function ptGps_(lieu, lat, lon, prec, lieux) {
+  if (/^CAM:/.test(lieu)) return { gps: lat === '' ? 'absent' : 'camion', distance: '' };
+  if (lat === '' || lon === '') return { gps: 'absent', distance: '' };
+  var s = lieux[lieu];
+  if (!s) return { gps: 'inconnu', distance: '' };
+  var d = ptDistance_(s.lat, s.lon, Number(lat), Number(lon)), p = Number(prec) || 0;
+  if (d <= PT_RAYON) return { gps: 'ok', distance: d };
+  if (p > PT_RAYON && d - p <= PT_RAYON) return { gps: 'imprecis', distance: d };
+  return { gps: 'hors', distance: d };
+}
+function ptLieuDe_(app) {
+  if (app.role === 'camion' && app.camion) return { code: 'CAM:' + app.camion.code, nom: '🚚 ' + app.camion.nom, st: { code: 'CAM-' + app.camion.code, nom: app.camion.nom } };
+  if (!app.role && app.station) return { code: String(app.station.code), nom: String(app.station.nom), st: app.station };
+  throw new UserError('Le pointage se fait sur le téléphone d\'une station ou d\'un camion.', 'FORBIDDEN');
+}
+/** Employés à proposer sur ce téléphone : ceux de la fiche RH affectés ici d'abord, puis les autres actifs. */
+function ptEmployes_(lieu) {
+  var l = [];
+  try { l = rhLire_(RHE).filter(function (e) { return e.statut !== 'parti'; }); } catch (e) { return []; }
+  return l.map(function (e) { return { id: e.id, nom: String((e.prenom ? e.prenom + ' ' : '') + e.nom).trim(), ici: e.affectation === lieu ? 1 : 0 }; })
+    .filter(function (e) { return e.nom; })
+    .sort(function (a, b) { return b.ici - a.ici || (a.nom < b.nom ? -1 : 1); });
+}
+/** Ajouté à la réponse « init » des téléphones de station et de camion. */
+function ptInit_(app) {
+  var L; try { L = ptLieuDe_(app); } catch (e) { return null; }
+  var lieux = ptLieux_(), auj = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+  var duJour = ptLire_(3000).filter(function (r) { return r.lieu === L.code && r.date === auj && r.statut !== 'refusé' && !tstAvant_(L.code, r.recu_le); })
+    .map(function (r) { return { cid: r.cid, employe_id: r.employe_id, employe: r.employe, sens: r.sens, heure: r.heure, statut: r.statut }; });
+  return { lieu: L.code, position: lieux[L.code] ? { lat: lieux[L.code].lat, lon: lieux[L.code].lon } : null, rayon: PT_RAYON, employes: ptEmployes_(L.code), aujourdhui: duJour, date: auj };
+}
+
+/** Un pointage envoyé par un téléphone (le même cid deux fois n'est gardé qu'une fois). */
+function pointer_(app, p) {
+  var L = ptLieuDe_(app);
+  var cid = String(p.cid || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 60);
+  if (!cid) throw new UserError('Pointage sans identifiant.');
+  var sens = String(p.sens) === 'sortie' ? 'sortie' : String(p.sens) === 'entree' ? 'entree' : '';
+  if (!sens) throw new UserError('Choisissez Arrivée ou Départ.');
+  var nom = String(p.employe || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (nom.length < 2) throw new UserError('Choisissez ou écrivez le nom de l\'employé.');
+  var emp = null, eid = String(p.employe_id || '');
+  if (eid) { emp = ptEmployes_(L.code).filter(function (e) { return e.id === eid; })[0] || null; if (emp) nom = emp.nom; }
+  var m = String(p.photo || '').match(/^data:image\/jpeg;base64,(.+)$/);
+  if (!m) throw new UserError('Le selfie manque. Reprenez le pointage.');
+  var octets = Utilities.base64Decode(m[1]);
+  if (octets.length > PT_MAX_OCTETS) throw new UserError('Photo trop lourde.');
+  var recu = new Date(), pris = new Date(Number(p.pris_ms) || 0), notes = [];
+  if (!(pris.getTime() > 0) || pris.getTime() > recu.getTime() + 10 * 60000) { notes.push('Heure du téléphone refusée : heure de réception utilisée'); pris = recu; }
+  else if (recu.getTime() - pris.getTime() > 8 * 864e5) throw new UserError('Pointage trop ancien (plus de 8 jours).');
+  var oubli = !!p.oubli, declaree = '';
+  if (oubli) {
+    declaree = String(p.heure_declaree || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(declaree)) throw new UserError('Écrivez la vraie heure d\'arrivée ou de départ.');
+    var dms = Utilities.parseDate(declaree + ':00', TZ, 'yyyy-MM-dd HH:mm:ss').getTime();
+    if (dms > pris.getTime() + 5 * 60000) throw new UserError('L\'heure oubliée ne peut pas être après maintenant.');
+    if (pris.getTime() - dms > 3 * 864e5) throw new UserError('Un pointage oublié se rattrape dans les 3 jours. Au-delà, voyez la direction.');
+  }
+  var num = function (v, lim) { var n = Number(v); return v === '' || v === null || v === undefined || !isFinite(n) || Math.abs(n) > lim || n === 0 ? '' : Math.round(n * 1e6) / 1e6; };
+  var lat = num(p.lat, 90), lon = num(p.lon, 180), prec = lat === '' || lon === '' ? '' : Math.round(Number(p.precision) || 0);
+  if (lat === '' || lon === '') { lat = ''; lon = ''; }
+  var g = ptGps_(L.code, lat, lon, prec, ptLieux_());
+  var motif = String(p.motif || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  var aConfirmer = oubli || g.gps === 'hors' || g.gps === 'absent';
+  if (aConfirmer && motif.length < 3) notes.push('Raison manquante');
+  if (!emp) notes.push('Nom hors fiche RH');
+  var quand = oubli ? Utilities.parseDate(declaree + ':00', TZ, 'yyyy-MM-dd HH:mm:ss') : pris;
+  var date = Utilities.formatDate(quand, TZ, 'yyyy-MM-dd'), heure = Utilities.formatDate(quand, TZ, 'HH:mm');
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var sh = ptFeuille_(), n = sh.getLastRow();
+    if (n > 1) {
+      var from = Math.max(2, n - 2999), cids = sh.getRange(from, 1, n - from + 1, 1).getValues();
+      for (var i = 0; i < cids.length; i++) if (String(cids[i][0]) === cid) return { recu: true, deja: true, cid: cid };
+    }
+    var nomF = L.code.replace(':', '-') + '_' + date + '_' + heure.replace(':', '') + '_' + sens + '_' + nom.replace(/[^\wÀ-ÿ-]+/g, '_').slice(0, 40) + '.jpg';
+    var f = phDossier_(L.st, date, 'PT', 'RRD – Pointage (selfies, privé)').createFile(Utilities.newBlob(octets, 'image/jpeg', nomF));
+    f.setDescription('Pointage (application RRD) — ' + L.nom + ' — ' + nom + ' — ' + sens + ' — ' + cid);
+    var statut = aConfirmer ? 'à confirmer' : 'ok';
+    sh.appendRow([cid, date, heure, Utilities.formatDate(pris, TZ, 'yyyy-MM-dd HH:mm:ss'), Utilities.formatDate(recu, TZ, 'yyyy-MM-dd HH:mm:ss'), L.code,
+      emp ? emp.id : '', nom, sens, oubli ? 'oui' : '', declaree, String(lat), String(lon), String(prec), String(g.distance), g.gps, motif, statut, '', '', '', f.getId(), app.id, notes.join(' ; ')]);
+    return { recu: true, cid: cid, statut: statut, gps: g.gps, distance: g.distance, heure: heure, date: date };
+  } finally { lock.releaseLock(); }
+}
+
+/* ---------- Tableau de bord ---------- */
+function ptNoms_() {
+  var noms = {}; stations_().forEach(function (s) { noms[String(s.code)] = String(s.nom); });
+  camions_().forEach(function (c) { noms['CAM:' + c.code] = '🚚 ' + c.nom; });
+  return noms;
+}
+function ptMinutes_(h) { var m = String(h || '').match(/^(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; }
+/** Fiche de présence : une ligne par employé et par jour (arrivée, départ, heures), plus les pointages à confirmer. */
+function pointageBureau_(p) {
+  var auj = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'), ok = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')); };
+  var au = ok(p.au) ? String(p.au) : auj, du = ok(p.du) ? String(p.du) : au;
+  if (du > au) { var t = du; du = au; au = t; }
+  var noms = ptNoms_(), lieux = ptLieux_(), tous = ptLire_(20000);
+  var liste = tous.filter(function (r) { return r.date >= du && r.date <= au && (!p.lieu || r.lieu === String(p.lieu)); });
+  var jours = {};
+  liste.filter(function (r) { return r.statut !== 'refusé'; }).sort(function (a, b) { return a.date + a.heure < b.date + b.heure ? -1 : 1; }).forEach(function (r) {
+    var k = r.date + '|' + r.lieu + '|' + (r.employe_id || r.employe.toLowerCase());
+    var j = jours[k] = jours[k] || { date: r.date, lieu: r.lieu, lieu_nom: noms[r.lieu] || r.lieu, employe: r.employe, employe_id: r.employe_id, arrivee: '', depart: '', minutes: 0, ouvert: '', alertes: [] };
+    if (r.sens === 'entree') { if (!j.arrivee) j.arrivee = r.heure; if (j.ouvert) j.alertes.push('deux arrivées sans départ'); j.ouvert = r.heure; }
+    else {
+      j.depart = r.heure;
+      if (j.ouvert) { var a = ptMinutes_(j.ouvert), b = ptMinutes_(r.heure); if (a !== null && b !== null && b >= a) j.minutes += b - a; j.ouvert = ''; }
+      else j.alertes.push('départ sans arrivée');
+    }
+    if (r.gps === 'hors') j.alertes.push('hors station (' + r.distance_m + ' m)');
+    if (r.gps === 'absent') j.alertes.push('sans GPS');
+    if (r.gps === 'imprecis') j.alertes.push('position imprécise');
+    if (r.oubli === 'oui') j.alertes.push('pointage oublié');
+    if (r.statut === 'à confirmer') j.alertes.push('à confirmer');
+  });
+  var fiche = Object.keys(jours).map(function (k) {
+    var j = jours[k];
+    if (j.ouvert) j.alertes.push(j.date < auj ? 'départ manquant' : 'encore au travail');
+    delete j.ouvert;
+    j.heures = Math.round(j.minutes / 6) / 10;
+    j.alertes = j.alertes.filter(function (x, i, l) { return l.indexOf(x) === i; });
+    return j;
+  }).sort(function (a, b) { return a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.lieu_nom !== b.lieu_nom ? (a.lieu_nom < b.lieu_nom ? -1 : 1) : (a.employe < b.employe ? -1 : 1); });
+  var aConfirmer = tous.filter(function (r) { return r.statut === 'à confirmer'; }).slice(-200).reverse();
+  var vue = function (r) {
+    return { cid: r.cid, date: r.date, heure: r.heure, pris_le: r.pris_le, lieu: r.lieu, lieu_nom: noms[r.lieu] || r.lieu, employe: r.employe, employe_id: r.employe_id, sens: r.sens, oubli: r.oubli === 'oui',
+      heure_declaree: r.heure_declaree, distance: r.distance_m, precision: r.precision_m, lat: r.lat, lon: r.lon, gps: r.gps, gps_lib: PT_GPS_LIB[r.gps] || r.gps, motif: r.motif, statut: r.statut,
+      decide_par: r.decide_par, decide_le: r.decide_le, decision_note: r.decision_note, photo: r.fichier_id, note: r.note };
+  };
+  // Stations sans position enregistrée : proposition = le pointage le plus précis fait à cette station (moins de 40 m de précision)
+  var sansPos = stations_().filter(function (s) { return estVrai_(s.actif) && !lieux[String(s.code)]; }).map(function (s) {
+    var c = String(s.code), best = null;
+    tous.forEach(function (r) { if (r.lieu === c && r.lat !== '' && Number(r.precision_m) > 0 && Number(r.precision_m) <= 40 && (!best || Number(r.precision_m) < Number(best.precision_m))) best = r; });
+    return { lieu: c, nom: String(s.nom), proposition: best ? { cid: best.cid, lat: best.lat, lon: best.lon, precision: best.precision_m, employe: best.employe, date: best.date, heure: best.heure } : null };
+  });
+  return { du: du, au: au, aujourdhui: auj, rayon: PT_RAYON, fiche: fiche, pointages: liste.slice().reverse().slice(0, 500).map(vue), a_confirmer: aConfirmer.map(vue),
+    lieux: Object.keys(lieux).map(function (k) { return { lieu: k, nom: noms[k] || k, lat: lieux[k].lat, lon: lieux[k].lon, regle_par: lieux[k].regle_par, regle_le: lieux[k].regle_le }; }),
+    sans_position: sansPos, choix_lieux: Object.keys(noms).map(function (k) { return { code: k, nom: noms[k] }; }) };
+}
+/** Direction : confirmer ou refuser un pointage « à confirmer ». */
+function pointageDecider_(ctx, p) {
+  var dec = String(p.decision) === 'confirmé' ? 'confirmé' : String(p.decision) === 'refusé' ? 'refusé' : '';
+  if (!dec) throw new UserError('Choisissez Confirmer ou Refuser.');
+  var note = String(p.note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (dec === 'refusé' && note.length < 3) throw new UserError('Écrivez pourquoi le pointage est refusé.');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var r = ptLire_(20000).filter(function (x) { return x.cid === String(p.cid); })[0];
+    if (!r) throw new UserError('Pointage introuvable.');
+    if (r.statut !== 'à confirmer') throw new UserError('Ce pointage est déjà ' + r.statut + '.');
+    var sh = ptFeuille_(), c = PT_ENTETES.indexOf('statut') + 1;
+    sh.getRange(r.ligne, c, 1, 4).setValues([[dec, ctx.nom, maintenant_(), note]]);
+    journal_(ctx, 'pointage-' + (dec === 'confirmé' ? 'confirme' : 'refuse'), r.cid + ' ' + r.employe + ' ' + r.date + ' ' + r.heure + (note ? ' : ' + note : ''));
+  } finally { lock.releaseLock(); }
+  return pointageBureau_(p);
+}
+/** Direction : enregistrer la position d'une station (à partir d'un pointage fait sur place, ou de coordonnées écrites). */
+function pointageLieu_(ctx, p) {
+  var lieu = String(p.lieu || '').trim().toUpperCase();
+  if (!stations_().some(function (s) { return String(s.code) === lieu; })) throw new UserError('Station inconnue.');
+  var lat, lon, source;
+  if (p.cid) {
+    var r = ptLire_(20000).filter(function (x) { return x.cid === String(p.cid); })[0];
+    if (!r || r.lat === '') throw new UserError('Ce pointage n\'a pas de position.');
+    lat = Number(r.lat); lon = Number(r.lon); source = 'pointage ' + r.cid + ' (' + r.employe + ', ' + r.date + ' ' + r.heure + ', précision ' + r.precision_m + ' m)';
+  } else {
+    lat = Number(String(p.lat).replace(',', '.')); lon = Number(String(p.lon).replace(',', '.')); source = 'écrite à la main';
+    if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || (!lat && !lon)) throw new UserError('Coordonnées illisibles (ex. 18.5392, -72.3364).');
+  }
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var sh = ptLieuxFeuille_(), l = camLignes_(sh, 1), ligne = 0;
+    for (var i = 0; i < l.length; i++) if (String(l[i][0]).trim().toUpperCase() === lieu) { ligne = i + 2; break; }
+    var v = [[lieu, String(lat), String(lon), ctx.nom, maintenant_(), source]];
+    if (ligne) sh.getRange(ligne, 1, 1, PT_LIEUX_ENTETES.length).setValues(v); else sh.appendRow(v[0]);
+    journal_(ctx, 'pointage-lieu', lieu + ' ' + lat + ',' + lon + ' — ' + source);
+  } finally { lock.releaseLock(); }
+  return pointageBureau_({ du: p.du, au: p.au, lieu: p.lieu_filtre || '' });
+}
+/** Selfie d'un pointage (direction et comptabilité). */
+function pointagePhoto_(p) {
+  var id = String(p.id || '');
+  if (!id || !ptLire_(20000).some(function (r) { return r.fichier_id === id; })) throw new UserError('Photo introuvable.');
+  var f = DriveApp.getFileById(id);
+  return { nom: f.getName(), photo: 'data:image/jpeg;base64,' + Utilities.base64Encode(f.getBlob().getBytes()) };
+}
