@@ -85,7 +85,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="pointage.js?v=1"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.50.0';
+var VERSION_APP = '1.51.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -152,7 +152,7 @@ var CFG = {
 var NAT = (window.Capacitor && Capacitor.Plugins) || {};
 /* Version web (iPhone, ordinateur) : direction, comptabilité, et une station qui doit utiliser un iPhone pour un temps (propriétaire, 28/11/2026). */
 var WEB = !(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
-var CLES_SURES = ['jeton', 'role', 'nom', 'station', 'api', 'appareil', 'init', 'init_le', 'champs', 'noms', 'fonctions', 'api_reseau', 'reseau'];   // m1.58 : un téléphone Kado doit garder l'adresse de son réseau
+var CLES_SURES = ['jeton', 'role', 'nom', 'station', 'api', 'appareil', 'init', 'init_le', 'champs', 'noms', 'fonctions', 'api_reseau', 'reseau', 'vtPoste', 'trCpt'];   // m1.63 : lettres du téléphone et compteur des codes de transfert gardés   // m1.58 : un téléphone Kado doit garder l'adresse de son réseau
 function copieNative() {
   if (!NAT.Preferences) return;
   var o = {}; CLES_SURES.forEach(function (k) { var v = localStorage.getItem('rrd.' + k); if (v !== null) o[k] = v; });
@@ -259,7 +259,7 @@ function phCorps(r) {
 function cmCorps(r) {
   return ['camion', { payload: { genre: r.op, cid: r.cid, pris_ms: r.pris_ms, photo: r.photo, client_id: r.client_id, client: r.client, gallons: r.gallons, mode: r.mode, paye: r.paye, montant: r.montant, devise: r.devise,
     bon_no: r.bon_no, fournisseur: r.fournisseur, detail: r.detail, note: r.note, lat: r.lat, lon: r.lon, precision: r.precision, date: r.date_rapport, employes: r.employes, remis: r.remis,
-    depose: r.depose, depose_pour: r.depose_pour, depose_par: r.depose_par, bureau: r.bureau, bureau_qui: r.bureau_qui, main: r.main, main_qui: r.main_qui, vers: r.vers, transfert: r.transfert, recu_no: r.recu_no || '' } }];
+    depose: r.depose, depose_pour: r.depose_pour, depose_par: r.depose_par, bureau: r.bureau, bureau_qui: r.bureau_qui, main: r.main, main_qui: r.main_qui, vers: r.vers, transfert: r.transfert, recu_no: r.recu_no || '', code: r.code || '' } }];
 }
 /* Envoi d'un élément de la file : si le bureau a déjà répondu pendant que l'application était fermée, on reprend cette réponse. */
 function apiFile(corps, cid) {
@@ -1182,11 +1182,11 @@ function camAccueil(msg, err) {
     if (!d.clients) h += '<div class="note">Liste des clients pas encore reçue. Il faut internet une première fois.</div>';
     h += msgHtml() + voHtml();
     h += ptAccueilHtml();   // m1.64 : pointage des employés
-    var recLoc = {}; l.forEach(function (r) { if (r.op === 'reception' && r.statut !== 'rejete') recLoc[r.transfert] = 1; });
-    (d.a_recevoir || []).filter(function (x) { return !recLoc[x.id]; }).forEach(function (x) {
+    var recLoc = {}, recCode = {}; l.forEach(function (r) { if (r.op === 'reception' && r.statut !== 'rejete') { recLoc[r.transfert] = 1; if (r.code) recCode[r.code] = 1; } });
+    (d.a_recevoir || []).filter(function (x) { return !recLoc[x.id] && !(x.code && recCode[x.code]); }).forEach(function (x) {
       h += '<div class="wait">📥 ' + esc(x.de) + ' vous a transféré <b>' + fmt(Number(x.gallons)) + ' gal</b> le ' + dfr(x.date).slice(0, 5) + ' à ' + esc(x.heure) + '.<br><button style="margin-top:8px" onclick="cmForm(\'reception\',\'' + esc(x.id) + '\')">Confirmer ce que j\'ai reçu</button></div>';
     });
-    h += '<button class="bigbtn" onclick="cmForm(\'livraison\')">🚚 Nouvelle livraison</button><button class="bigbtn sec" onclick="cmForm(\'paiement\')">💵 Paiement reçu d\'un client</button><button class="bigbtn sec" onclick="cmForm(\'achat\')">⛽ Chargement ou achat</button><button class="bigbtn sec" onclick="cmForm(\'transfert\')">🔁 Transfert vers un autre camion</button><button class="bigbtn sec" onclick="cmForm(\'photo\')">📷 Photo (compteur du client, station, autre)</button>' +
+    h += '<button class="bigbtn" onclick="cmForm(\'livraison\')">🚚 Nouvelle livraison</button><button class="bigbtn sec" onclick="cmForm(\'paiement\')">💵 Paiement reçu d\'un client</button><button class="bigbtn sec" onclick="cmForm(\'achat\')">⛽ Chargement ou achat</button><button class="bigbtn sec" onclick="cmForm(\'transfert\')">🔁 Transfert vers un autre camion</button><button class="bigbtn sec" onclick="cmForm(\'reception\')">📥 Propane reçu d\'un camion (code)</button><button class="bigbtn sec" onclick="cmForm(\'photo\')">📷 Photo (compteur du client, station, autre)</button>' +
       (chPossible() ? '<button class="bigbtn sec" onclick="ecranChat()">💬 Chat<span class="chBadge">' + chBadgeTxt() + '</span></button>' : '') +
       (eqPossible() ? '<button class="bigbtn sec" onclick="EQ.d=null;eqCharger()">🔧 Équipement</button>' : '');   // m1.50 (essai : camion test)
     var rap = function (date) {   // '' = pas fait, sinon 'att' ou 'ok'
@@ -1210,8 +1210,9 @@ function camAccueil(msg, err) {
     h += '<h2>Aujourd\'hui</h2><div class="note">Chargé : <b>' + fmt(tot.charge) + ' gal</b> · livré : <b>' + fmt(tot.livre) + ' gal</b> · argent reçu : <b>' + fmt(tot.paye) + ' ' + esc(devA(cmDev())) + '</b>' + (tot.tr || tot.rc ? '<div>Transferts : donnés <b>' + fmt(tot.tr) + ' gal</b> · reçus <b>' + fmt(tot.rc) + ' gal</b></div>' : '') + '</div>';
     if (!jour.length) h += '<p class="mut">Aucune opération aujourd\'hui.</p>';
     jour.forEach(function (o) {
-      h += '<div class="card"><div class="row"><div><b>' + esc(o.client || o.fournisseur || o.detail || '') + '</b><div class="mut">' + esc(o.heure || '') + ' · ' + (CM_NOMS[o.genre] || esc(o.genre)) + (o.recu_no ? ' · reçu ' + esc(o.recu_no) : '') + (o.bon_no ? ' · bon n° ' + esc(o.bon_no) : '') + '</div><div>' + cmLigne(o) + '</div></div>' +
+      h += '<div class="card"><div class="row"><div><b>' + esc(o.client || o.fournisseur || o.detail || '') + '</b><div class="mut">' + esc(o.heure || '') + ' · ' + (CM_NOMS[o.genre] || esc(o.genre)) + (o.recu_no ? ((o.genre === 'transfert' || o.genre === 'reception') ? ' · code ' : ' · reçu ') + esc(o.recu_no) : '') + (o.bon_no ? ' · bon n° ' + esc(o.bon_no) : '') + '</div><div>' + cmLigne(o) + '</div></div>' +
         '<div style="text-align:right">' + (o.statut === 'envoye' ? '<span style="color:var(--ok)">✅ reçu</span>' : '<span style="color:var(--warn)">⏳ en attente</span>') +
+        (o.genre === 'transfert' && o.recu_no ? '<div><button class="sec" style="padding:6px 10px;font-size:14px;margin-top:6px" onclick="cmEcranCodeTr(\'' + esc(o.cid) + '\')">🔑 Code</button></div>' : '') +
         ((o.genre === 'livraison' || o.genre === 'paiement') && o.recu_no ? '<div><button class="sec" style="padding:6px 10px;font-size:14px;margin-top:6px" onclick="cmEcranRecu(\'' + esc(o.cid) + '\')">🧾 Reçu</button></div>' : '') + '</div></div></div>';
     });
     if (passes.length) h += '<h2>Rapports des 7 derniers jours</h2><table><tr><th>Jour</th><th>Rapport</th><th></th></tr>' + passes.map(function (x) {
@@ -1260,7 +1261,7 @@ function cmOptClients() {
 function cmOptDev() { return ((CM.d && CM.d.devises) || [cmDev(), 'HTG', 'USD']).map(function (x) { return '<option value="' + esc(x) + '">' + esc(x === 'HTG' ? 'gourdes (HTG)' : x === 'USD' ? 'dollars US (USD)' : devA(x)) + '</option>'; }).join(''); }
 function cmForm(genre, trId) {
   CM.f = { genre: genre, photo: '', transfert: trId || '' }; cmGps();
-  var h, photoTxt = genre === 'livraison' ? 'Photo (facultatif)' : genre === 'paiement' ? 'Photo du reçu (facultatif)' : genre === 'photo' ? 'Photo' : genre === 'transfert' || genre === 'reception' ? 'Photo du compteur ou du manomètre du camion' : 'Photo du bon ou du reçu';
+  var h, photoTxt = genre === 'livraison' ? 'Photo (facultatif)' : genre === 'paiement' ? 'Photo du reçu (facultatif)' : genre === 'photo' ? 'Photo' : genre === 'transfert' || genre === 'reception' ? 'Photo du compteur ou du manomètre du camion (facultatif)' : 'Photo du bon ou du reçu';
   if (genre === 'transfert') {   // m1.47 : propane donné à un autre camion (pas d'argent)
     var ac = (CM.d && CM.d.autres_camions) || [];
     h = '<h1>Transfert vers un autre camion</h1><div class="sub">Propane donné à un autre camion de Red Rebel. Pas d\'argent. L\'autre camion confirme ce qu\'il a reçu.</div>' +
@@ -1268,7 +1269,9 @@ function cmForm(genre, trId) {
       '<label for="cmGal">Gallons donnés</label><input id="cmGal" inputmode="decimal" autocomplete="off" placeholder="seulement les chiffres">';
   } else if (genre === 'reception') {
     var tr = ((CM.d && CM.d.a_recevoir) || []).filter(function (x) { return x.id === trId; })[0] || {};
-    h = '<h1>Propane reçu d\'un camion</h1><div class="note">' + esc(tr.de || '') + ' a écrit <b>' + fmt(Number(tr.gallons) || 0) + ' gal</b> donnés le ' + dfr(tr.date || '').slice(0, 5) + '.</div>' +
+    h = '<h1>Propane reçu d\'un camion</h1>' + (trId ? '<div class="note">' + esc(tr.de || '') + ' a écrit <b>' + fmt(Number(tr.gallons) || 0) + ' gal</b> donnés le ' + dfr(tr.date || '').slice(0, 5) + '.</div>'
+      : '<div class="sub">Demandez le code du transfert au chauffeur qui vous donne le propane (5 caractères). Pas besoin de signal.</div>' +   // m1.63
+        '<label for="cmTrCode">Code du transfert</label><input id="cmTrCode" maxlength="7" autocomplete="off" autocapitalize="characters" spellcheck="false" style="font-family:monospace;font-size:24px;letter-spacing:6px;text-transform:uppercase" oninput="cmTrCodeVu()" placeholder="ex. RG7KM"><div id="cmTrInfo" class="mut"></div>') +
       '<label for="cmGal">Gallons que vous avez vraiment reçus</label><input id="cmGal" inputmode="decimal" autocomplete="off" placeholder="d\'après votre compteur"><p class="mut">Écrivez ce que montre votre compteur, même si c\'est différent.</p>';
   } else if (genre === 'photo') {
     h = '<h1>Photo pour le bureau</h1><div class="sub">Compteur ou station du client, ou autre chose à montrer en cas de réclamation. La date, l\'heure et le lieu sont notés.</div>' +
@@ -1452,11 +1455,17 @@ function cmValider() {
     if (f.genre === 'transfert') {
       r.vers = val('cmVers'); if (!r.vers) return alerte('Choisissez le camion qui reçoit.');
       r.client = (((CM.d && CM.d.autres_camions) || []).filter(function (c) { return c.code === r.vers; })[0] || {}).nom || r.vers;
-    } else {
+    } else if (f.transfert) {
       var tr = ((CM.d && CM.d.a_recevoir) || []).filter(function (x) { return x.id === f.transfert; })[0] || {};
-      r.transfert = f.transfert; r.client = tr.de || '';
+      r.transfert = f.transfert; r.client = tr.de || ''; if (tr.code) { r.code = tr.code; r.recu_no = tr.code; }
+    } else {   // m1.63 : avec le code du chauffeur qui donne
+      var code = cmTrNet(val('cmTrCode'));
+      if (!code) return alerte('Écrivez le code du transfert (demandez-le au chauffeur qui donne).');
+      if (!cmTrOk(code)) return alerte('Code faux. Vérifiez les 5 caractères avec le chauffeur qui donne.');
+      var tc = ((CM.d && CM.d.a_recevoir) || []).filter(function (x) { return x.code === code; })[0];
+      r.code = code; r.recu_no = code; r.client = tc ? tc.de : 'Camion (code ' + code + ')'; if (tc) r.transfert = tc.id;
     }
-    if (!f.photo) return alerte('Prenez la photo du compteur ou du manomètre.');
+    // propriétaire 01/12/2026 : photo facultative pour un transfert entre camions RRD
   } else if (f.genre === 'photo') {
     var cp = cmClient(); r.client_id = cp ? cp.id : ''; r.client = cp ? cp.nom : ''; r.detail = val('cmTp');
     if (!f.photo) return alerte('Prenez la photo.');
@@ -1493,9 +1502,10 @@ function cmValider() {
   var garder = function () {
     var avant = r.op === 'livraison' || r.op === 'paiement'   // m1.59 : n° unique du reçu au client, donné sur le téléphone (marche sans signal)
       ? cmMiens().catch(function () { return []; }).then(function (l) { r.recu_no = cmRecuNo(l, r.date); }) : Promise.resolve();
+    if (r.op === 'transfert') r.recu_no = cmTrNouveau();   // m1.63 : code du transfert, fait sur le téléphone
     return avant.then(function () { return ptx('readwrite', function (s) { s.put(r); }); }).then(function () {
       CM.f = null;
-      if (r.recu_no) cmEcranRecu(r.cid, true); else camAccueil((CM_NOMS[r.op] || 'Opération').replace(/^\S+\s/, '') + ' enregistré(e).');
+      if (r.op === 'transfert' && r.recu_no) cmEcranCodeTr(r.cid, true); else if (r.recu_no && r.op !== 'reception') cmEcranRecu(r.cid, true); else camAccueil((CM_NOMS[r.op] || 'Opération').replace(/^\S+\s/, '') + ' enregistré(e).');
       cmEnvoyer().then(function () { fond('camion', function () { camAccueil(); }); });
     }, function () { alerte('Impossible de garder l\'opération sur le téléphone (mémoire pleine ?). Réessayez.'); });
   };
@@ -1664,6 +1674,39 @@ function cmRecuPreuve2(cid, brut, o, photo, detail, sig, g) {
       toast(sig ? 'Signature gardée. Elle part au bureau.' : 'Photo gardée. Elle part au bureau.');
       cmEcranRecu(cid); cmEnvoyer();
     });
+}
+/* ---------- Code d'un transfert entre camions (m1.63, propriétaire 01/12/2026) ----------
+ * Fait sur le téléphone qui donne, sans signal : 2 lettres du téléphone + compteur (2) + caractère de contrôle (Luhn mod 32).
+ * Le chauffeur qui reçoit l'écrit sur son téléphone ; une faute de frappe est refusée tout de suite. Le bureau apparie les deux. */
+var TR_ALPHA = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+function cmTrNet(v) { return String(v || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); }
+function cmTrCtl(s) { var sum = 0, f = 2; for (var i = s.length - 1; i >= 0; i--) { var a = f * TR_ALPHA.indexOf(s.charAt(i)); f = f === 2 ? 1 : 2; sum += Math.floor(a / 32) + a % 32; } return TR_ALPHA.charAt((32 - sum % 32) % 32); }
+function cmTrOk(c) { c = cmTrNet(c); if (c.length !== 5) return false; for (var i = 0; i < 5; i++) if (TR_ALPHA.indexOf(c.charAt(i)) < 0) return false; return cmTrCtl(c.slice(0, 4)) === c.charAt(4); }
+function cmTrNouveau() {
+  var k = Number(CFG.get('trCpt', -1));
+  if (!(k >= 0)) k = Math.floor(Math.random() * 1024);   // départ au hasard : un téléphone remis à zéro ne redonne pas les mêmes codes
+  k = (k + 1) % 1024; CFG.set('trCpt', k);
+  var s = vtPoste() + TR_ALPHA.charAt(k >> 5) + TR_ALPHA.charAt(k & 31);
+  return s + cmTrCtl(s);
+}
+function cmTrCodeVu() {   // pendant la frappe : le transfert attendu, ou une faute de frappe
+  var c = cmTrNet(($('cmTrCode') || {}).value), box = $('cmTrInfo'); if (!box) return;
+  if (c.length < 5) { box.innerHTML = ''; return; }
+  if (!cmTrOk(c)) { box.innerHTML = '<b style="color:var(--bad)">Code faux : vérifiez avec le chauffeur.</b>'; return; }
+  var t = ((CM.d && CM.d.a_recevoir) || []).filter(function (x) { return x.code === c; })[0];
+  box.innerHTML = t ? '✓ ' + esc(t.de) + ' a écrit <b>' + fmt(Number(t.gallons)) + ' gal</b> donnés.' : '✓ Code correct.';
+}
+function cmEcranCodeTr(cid, nouveau) {
+  cmMiens().catch(function () { return []; }).then(function (l) {
+    var r = l.filter(function (x) { return x.cid === cid; })[0];
+    if (!r || !r.recu_no) return camAccueil();
+    view('<h1>🔑 Code du transfert</h1>' + (nouveau ? '<div class="okb">Transfert enregistré.</div>' : '') +
+      '<div class="card" style="text-align:center"><div class="mut">Donnez ce code au chauffeur qui reçoit</div>' +
+      '<div style="font-family:monospace;font-size:46px;font-weight:800;letter-spacing:10px;margin:10px 0">' + esc(r.recu_no) + '</div>' +
+      '<div><b>' + fmt(nb(r.gallons) || 0) + ' gal</b> → ' + esc(r.client || '') + '</div></div>' +
+      '<p class="mut">Il touche « 📥 Propane reçu d\'un camion (code) », écrit ce code et les gallons qu\'il a vraiment reçus. Pas besoin de signal. Le bureau compare les deux.</p>',
+      '<button onclick="camAccueil()">Terminé</button>', 'camCode');
+  });
 }
 function cmChoisirImp() { var cid = CM.recuCid; vtChoisirImprimante(function () { cmEcranRecu(cid); }); }
 function cmImprimer() { var cid = CM.recuCid; cmTrouver(cid).then(function (o) { if (o) impLignes(cmRecuLignes(o), function () { cmEcranRecu(cid); }); }); }
@@ -2470,7 +2513,7 @@ function ongletCamion(data, msg) {
     if (!d.ops.length) h += '<p class="mut">Aucune opération pour ces dates.</p>';
     else h += '<table><tr><th>Date</th><th>Opération</th><th class="n">Détail</th><th></th></tr>' + d.ops.map(function (o, i) {
       return '<tr' + (o.annule ? ' style="opacity:.5"' : '') + '><td>' + dfr(o.date).slice(0, 5) + '<div class="mut">' + esc(o.heure) + '</div></td><td><b>' + esc(o.client || o.fournisseur || o.detail) + '</b>' + (o.annule ? ' <span class="badge">annulée</span>' : '') +
-        '<div class="mut">' + (CM_NOMS[o.genre] || esc(o.genre)) + ' · ' + esc(o.camion_nom) + (o.recu_no ? ' · reçu n° ' + esc(o.recu_no) : '') + (o.bon_no ? ' · bon n° ' + esc(o.bon_no) : '') + (o.note ? ' · ' + esc(o.note) : '') + '</div></td><td class="t">' + cmLigne(o).replace(/ · /g, '<br>') + '</td>' +
+        '<div class="mut">' + (CM_NOMS[o.genre] || esc(o.genre)) + ' · ' + esc(o.camion_nom) + (o.recu_no ? ((o.genre === 'transfert' || o.genre === 'reception') ? ' · code ' : ' · reçu n° ') + esc(o.recu_no) : '') + (o.bon_no ? ' · bon n° ' + esc(o.bon_no) : '') + (o.note ? ' · ' + esc(o.note) : '') + '</div></td><td class="t">' + cmLigne(o).replace(/ · /g, '<br>') + '</td>' +
         '<td class="n">' + (o.fichier ? '<button class="sec" style="padding:6px 10px" onclick="phVoir(\'' + esc(o.fichier) + '\',' + i + ')">Voir</button>' : '') +
         (o.lat !== '' && o.lat !== undefined ? '<div><a target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + o.lat + ',' + o.lon + '">📍 lieu</a>' + (Number(o.prec) > 100 ? '<div class="mut">±' + Math.round(o.prec) + ' m</div>' : '') + '</div>' : '<div class="mut">sans position</div>') +
         (dir && !o.annule ? '<div><a href="#" onclick="camAnnulerOp(\'' + esc(o.id) + '\');return false">Annuler</a></div>' : '') + '</td></tr><tr><td colspan="4" id="phv' + i + '" style="border:0;padding:0"></td></tr>';
@@ -2668,10 +2711,13 @@ function demandeStatut(id, statut) {
 }
 /* ----- m1.47 : transferts entre camions (bureau) ----- */
 function camTransfertsHtml(d, dir) {
-  var l = d.transferts || []; if (!l.length) return '';
-  return '<h2>Transferts entre camions</h2>' + l.map(function (x) {
+  var l = d.transferts || [], seules = d.receptions_seules || []; if (!l.length && !seules.length) return '';
+  return '<h2>Transferts entre camions</h2>' + seules.map(function (x) {   // m1.63
+    return '<div class="card"><b>' + esc(x.camion_nom) + '</b> a reçu ' + fmt(Number(x.gallons)) + ' gal avec le code <b>' + esc(x.code) + '</b><div class="mut">' + dfr(x.date).slice(0, 5) + ' à ' + esc(x.heure) + '</div>' +
+      '<div><b style="color:var(--warn)">⏳ le transfert du camion qui donne n\'est pas encore arrivé au bureau</b></div></div>';
+  }).join('') + l.map(function (x) {
     var etat = !x.recu ? '<b style="color:var(--warn)">⏳ pas encore confirmé par ' + esc(x.vers_nom) + '</b>' : Math.abs(Number(x.ecart) || 0) >= 1 ? '<b style="color:var(--bad)">⚠️ reçu ' + fmt(Number(x.recu_gal)) + ' gal (écart ' + fmt(Number(x.ecart)) + ')</b>' : '<span style="color:var(--ok)">✅ reçu ' + fmt(Number(x.recu_gal)) + ' gal' + (x.recu_par === 'bureau' ? ' (confirmé par le bureau)' : '') + '</span>';
-    return '<div class="card"><div class="row"><div><b>' + esc(x.de_nom) + ' → ' + esc(x.vers_nom) + '</b> · ' + fmt(Number(x.gallons)) + ' gal<div class="mut">' + dfr(x.date).slice(0, 5) + ' à ' + esc(x.heure) + (x.note ? ' · ' + esc(x.note) : '') + '</div><div>' + etat + '</div></div>' +
+    return '<div class="card"><div class="row"><div><b>' + esc(x.de_nom) + ' → ' + esc(x.vers_nom) + '</b> · ' + fmt(Number(x.gallons)) + ' gal<div class="mut">' + dfr(x.date).slice(0, 5) + ' à ' + esc(x.heure) + (x.code ? ' · code ' + esc(x.code) : '') + (x.note ? ' · ' + esc(x.note) : '') + '</div><div>' + etat + '</div></div>' +
       '<div style="text-align:right">' + (x.fichier ? '<button class="sec" style="padding:6px 10px" onclick="phVoir(\'' + esc(x.fichier) + '\',\'t' + esc(x.id) + '\')">Photo</button>' : '') + (x.recu_fichier ? '<div><button class="sec" style="padding:6px 10px;margin-top:4px" onclick="phVoir(\'' + esc(x.recu_fichier) + '\',\'u' + esc(x.id) + '\')">Photo reçue</button></div>' : '') +
       (!x.recu && dir ? '<div><button style="padding:6px 10px;margin-top:4px" onclick="camTrConfirmer(\'' + esc(x.id) + '\',' + Number(x.gallons) + ')">Confirmer</button></div>' : '') + '</div></div><div id="phvt' + esc(x.id) + '"></div><div id="phvu' + esc(x.id) + '"></div></div>';
   }).join('');

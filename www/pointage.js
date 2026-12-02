@@ -1,4 +1,4 @@
-/* ======================= Pointage des employés (application 1.50.0, serveur m1.64, propriétaire 02/12/2026) =======================
+/* ======================= Pointage des employés (application 1.51.0, serveur m1.64, propriétaire 02/12/2026) =======================
  * Sur le téléphone d'une station ou d'un camion, chaque employé pointe son arrivée et son départ : son nom, un selfie pris maintenant
  * (appareil photo de devant, jamais la galerie), l'heure et la position GPS. Plusieurs employés peuvent pointer sur le même téléphone,
  * et la même personne plusieurs fois dans la journée.
