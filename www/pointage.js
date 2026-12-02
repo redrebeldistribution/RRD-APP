@@ -1,4 +1,4 @@
-/* ======================= Pointage des employés (application 1.51.0, serveur m1.64, propriétaire 02/12/2026) =======================
+/* ======================= Pointage des employés (application 1.52.0, serveur m1.65, propriétaire 02/12/2026) =======================
  * Sur le téléphone d'une station ou d'un camion, chaque employé pointe son arrivée et son départ : son nom, un selfie pris maintenant
  * (appareil photo de devant, jamais la galerie), l'heure et la position GPS. Plusieurs employés peuvent pointer sur le même téléphone,
  * et la même personne plusieurs fois dans la journée.
@@ -89,6 +89,9 @@ function ecranPointage(msg, err) {
   if (msg) PT.msg = msg; msg = PT.msg;   // le message reste après l'envoi (l'écran est refait)
   ptMiens().catch(function () { return []; }).then(function (l) {
     var i = ptInfo() || {}, q = ptQui(l), emps = i.employes || [], noms = (CFG.get('ptNoms', []) || []);
+    // m1.65 : les noms écrits sur ce téléphone restent dans la liste (sauf ceux que le bureau a déjà mis aux RH)
+    var dansRh = {}; emps.forEach(function (e) { dansRh[String(e.nom).toLowerCase()] = 1; });
+    var locaux = noms.filter(function (n) { return !dansRh[String(n).toLowerCase()]; });
     var h = '<h1>🕘 Pointage</h1><div class="sub">' + esc(ptCamion() ? ((CFG.get('camion', {}) || {}).nom || 'Camion') : ((CFG.get('station', {}) || {}).nom || '')) + ' · ' + phJourHeure(Date.now()).txt + '</div>';
     if (err) h += '<div class="err">' + esc(err) + '</div>';
     if (msg) h += '<div class="okb">' + esc(msg) + '</div>';
@@ -100,6 +103,7 @@ function ecranPointage(msg, err) {
     if (!i.employes) h += '<div class="note">Liste des employés pas encore reçue (il faut du signal une première fois). Vous pouvez écrire votre nom.</div>';
     h += '<label for="ptEmp">Votre nom</label><select id="ptEmp" onchange="ptNomChange()"><option value="">— choisissez votre nom —</option>' +
       emps.map(function (e) { return '<option value="' + esc(e.id) + '"' + (PT.sel === e.id ? ' selected' : '') + '>' + esc(e.nom) + '</option>'; }).join('') +
+      (locaux.length ? '<optgroup label="Ajoutés sur ce téléphone">' + locaux.map(function (n) { return '<option value="' + esc('@nom:' + n) + '"' + (PT.sel === '@nom:' + n ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') + '</optgroup>' : '') +
       '<option value="@autre"' + (PT.autre ? ' selected' : '') + '>Mon nom n\'est pas dans la liste</option></select>' +
       '<div id="ptAutreB" class="' + (PT.autre ? '' : 'hidden') + '"><label for="ptAutre">Écrivez votre prénom et nom</label><input id="ptAutre" list="ptNomsL" autocomplete="off" maxlength="80"><datalist id="ptNomsL">' +
       noms.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></div>';
@@ -120,6 +124,7 @@ function ecranPointage(msg, err) {
 function ptNomChange() { var v = $('ptEmp').value; PT.autre = v === '@autre'; PT.sel = PT.autre ? '' : v; $('ptAutreB').classList.toggle('hidden', !PT.autre); }
 function ptNomChoisi() {
   var v = $('ptEmp') ? $('ptEmp').value : '';
+  if (v.indexOf('@nom:') === 0) return { id: '', nom: v.slice(5) };
   if (v === '@autre') {
     var n = String($('ptAutre').value || '').replace(/\s+/g, ' ').trim();
     if (n.length < 3 || n.indexOf(' ') < 0) { alerte('Écrivez votre prénom et votre nom.'); return null; }
@@ -281,8 +286,8 @@ function ptbRendre(msg) {
   h += '<div class="tabs">' + [['fiche', 'Fiche de présence'], ['confirmer', 'À confirmer (' + d.a_confirmer.length + ')'], ['tous', 'Tous les pointages'], ['lieux', '📍 Positions']].map(function (t) {
     return '<button class="' + (PTB.vue === t[0] ? '' : 'sec') + '" onclick="ptbVue(\'' + t[0] + '\')">' + t[1] + '</button>'; }).join('') + '</div>';
   if (PTB.vue === 'fiche') {
-    h += d.fiche.length ? '<table><tr><th>Jour</th><th>Lieu</th><th>Employé</th><th>Arrivée</th><th>Départ</th><th class="n">Heures</th><th>À voir</th></tr>' + d.fiche.map(function (j) {
-      return '<tr><td>' + dfr(j.date).slice(0, 5) + '</td><td>' + esc(j.lieu_nom) + '</td><td>' + esc(j.employe) + (j.employe_id ? '' : ' <span class="mut">(hors RH)</span>') + '</td><td>' + esc(j.arrivee || '—') + '</td><td>' + esc(j.depart || '—') + '</td><td class="n">' + (j.heures ? fmt(j.heures) : '—') + '</td><td>' +
+    h += d.fiche.length ? '<table><tr><th>Jour</th><th>Lieu</th><th>Employé</th><th>Arrivée</th><th>Départ</th><th class="n">Heures</th><th>À voir</th></tr>' + d.fiche.map(function (j, k) {
+      return '<tr><td>' + dfr(j.date).slice(0, 5) + '</td><td>' + esc(j.lieu_nom) + '</td><td>' + esc(j.employe) + (j.employe_id ? '' : ' <span class="mut">(hors RH)</span>' + (dir ? ' <button class="sec" style="padding:2px 8px" onclick="ptbRh(' + k + ')">➕ RH</button>' : '')) + '</td><td>' + esc(j.arrivee || '—') + '</td><td>' + esc(j.depart || '—') + '</td><td class="n">' + (j.heures ? fmt(j.heures) : '—') + '</td><td>' +
         (j.alertes.length ? '<span style="color:var(--warn)">' + esc(j.alertes.join(', ')) + '</span>' : '<span style="color:var(--ok)">✓</span>') + '</td></tr>';
     }).join('') + '</table><p class="mut">Heures = total des périodes arrivée → départ. Les pointages refusés ne comptent pas.</p>' : '<p class="mut">Aucun pointage pour ces jours.</p>';
   } else if (PTB.vue === 'confirmer' || PTB.vue === 'tous') {
@@ -315,6 +320,12 @@ function ptbCarte(r, i, dir) {
     '<button class="sec" style="padding:6px 10px;margin-top:6px" onclick="ptbPhoto(\'' + esc(r.photo) + '\',' + i + ')">Voir le selfie</button>' +
     (dir && r.statut === 'à confirmer' ? ' <button style="padding:6px 10px;margin-top:6px" onclick="ptbDecider(\'' + esc(r.cid) + '\',\'confirmé\')">✓ Confirmer</button> <button class="sec" style="padding:6px 10px;margin-top:6px" onclick="ptbDecider(\'' + esc(r.cid) + '\',\'refusé\')">✗ Refuser</button>' : '') +
     '<div id="ptbv' + i + '"></div></div>';
+}
+function ptbRh(k) {   // m1.65 : un nom écrit à la main devient une fiche RH, ses pointages y sont rattachés
+  var j = PTB.d.fiche[k]; if (!j) return;
+  if (!confirm('Ajouter « ' + j.employe + ' » aux RH, affecté(e) à ' + j.lieu_nom + ' ?\nSes pointages déjà faits seront rattachés à cette fiche. Vous pourrez compléter la fiche dans 👥 RH.')) return;
+  charge();
+  call('pointageRh', { employe: j.employe, affectation: j.lieu, du: PTB.du, au: PTB.au, lieu_filtre: PTB.lieu }).then(function (d) { PTB.d = d; ptbRendre(d.rh_msg || 'Ajouté aux RH.'); }).catch(errTab);
 }
 function ptbPhoto(id, i) {
   var c = $('ptbv' + i); if (!c) return;
