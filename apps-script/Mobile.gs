@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.59';
+var MOBILE_VERSION = 'm1.60';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -1625,7 +1625,7 @@ function camEnvoyer_(app, p) {
   var photo = String(p.photo || ''), m = photo.match(/^data:image\/jpeg;base64,(.+)$/), octets = null;
   if (photo && !m) throw new UserError('Photo invalide.');
   if (m) { octets = Utilities.base64Decode(m[1]); if (octets.length > 3000000) throw new UserError('Photo trop lourde.'); }
-  if (!octets && genre !== 'paiement') throw new UserError('Il faut la photo du bon ou du reçu.');
+  if (!octets && genre !== 'paiement' && genre !== 'livraison') throw new UserError('Il faut la photo du bon ou du reçu.');   // m1.60 : livraison sans photo (RRD donne le reçu au client)
   var recu = new Date(), auj = Utilities.formatDate(recu, TZ, 'yyyy-MM-dd'), pris = new Date(Number(p.pris_ms) || 0), note = String(p.note || '').slice(0, 200);
   if (!(pris.getTime() > 0) || pris.getTime() > recu.getTime() + 10 * 60000) { note = (note ? note + ' ; ' : '') + 'Heure du téléphone refusée : heure de réception utilisée'; pris = recu; }
   else if (recu.getTime() - pris.getTime() > 31 * 864e5) throw new UserError('Opération trop ancienne (plus de 31 jours).');

@@ -82,7 +82,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="objectifs.js?v=2"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.48.0';
+var VERSION_APP = '1.48.1';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -1255,7 +1255,7 @@ function cmOptClients() {
 function cmOptDev() { return ((CM.d && CM.d.devises) || [cmDev(), 'HTG', 'USD']).map(function (x) { return '<option value="' + esc(x) + '">' + esc(x === 'HTG' ? 'gourdes (HTG)' : x === 'USD' ? 'dollars US (USD)' : devA(x)) + '</option>'; }).join(''); }
 function cmForm(genre, trId) {
   CM.f = { genre: genre, photo: '', transfert: trId || '' }; cmGps();
-  var h, photoTxt = genre === 'livraison' ? 'Photo du bon de livraison' : genre === 'paiement' ? 'Photo du reçu (facultatif)' : genre === 'photo' ? 'Photo' : genre === 'transfert' || genre === 'reception' ? 'Photo du compteur ou du manomètre du camion' : 'Photo du bon ou du reçu';
+  var h, photoTxt = genre === 'livraison' ? 'Photo (facultatif)' : genre === 'paiement' ? 'Photo du reçu (facultatif)' : genre === 'photo' ? 'Photo' : genre === 'transfert' || genre === 'reception' ? 'Photo du compteur ou du manomètre du camion' : 'Photo du bon ou du reçu';
   if (genre === 'transfert') {   // m1.47 : propane donné à un autre camion (pas d'argent)
     var ac = (CM.d && CM.d.autres_camions) || [];
     h = '<h1>Transfert vers un autre camion</h1><div class="sub">Propane donné à un autre camion de Red Rebel. Pas d\'argent. L\'autre camion confirme ce qu\'il a reçu.</div>' +
@@ -1469,7 +1469,7 @@ function cmValider() {
       if (mode === 'partie') { var py = chiffres(val('cmPaye'), 'Montant reçu'); if (py === null) return; if (r.montant_est !== undefined && py > r.montant_est) return alerte('Le montant reçu dépasse le montant de la livraison.'); r.paye = String(py); r.paye_est = py; }
       else if (r.montant_est !== undefined) r.paye_est = mode === 'comptant' ? r.montant_est : 0;
       if (r.montant_est !== undefined && r.paye_est !== undefined) r.credit_est = Math.round((r.montant_est - r.paye_est) * 100) / 100;
-      if (!f.photo) return alerte('Prenez la photo du bon de livraison.');
+      // propriétaire 01/12/2026 : pas de photo obligatoire pour une livraison, c'est RRD qui donne le reçu au client
     } else { var mp = chiffres(val('cmMtP'), 'Montant reçu'); if (mp === null) return; r.montant = String(mp); r.devise = val('cmDv') || cmDev(); }
   } else {
     r.op = val('cmType') === 'achat' ? 'achat' : 'chargement';
