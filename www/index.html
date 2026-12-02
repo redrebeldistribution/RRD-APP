@@ -39,6 +39,8 @@
   .note { background:var(--sec); border-radius:10px; padding:10px 12px; margin:10px 0; font-size:14px; }
   table { width:100%; border-collapse:collapse; font-size:14px; } td { padding:7px 4px; border-bottom:1px solid var(--line); vertical-align:top; }
   td.n { text-align:right; white-space:nowrap; }
+  table.kv td:first-child { width:45%; }   /* libellé / valeur : les libellés ne se coupent plus */
+  td.t { text-align:right; white-space:normal; overflow-wrap:anywhere; }   /* texte (noms, détails) : revient à la ligne au lieu d'élargir le tableau */
   html.scan, body.scan { background:transparent !important; } body.scan { visibility:hidden; }   /* lecture d'un code : la caméra se voit derrière la page */
   #scanBar { visibility:visible; position:fixed; left:0; right:0; bottom:0; padding:14px; background:rgba(0,0,0,.72); color:#fff; text-align:center; z-index:50; }
   button:active { opacity:.55; }   /* le bouton réagit sous le doigt */
@@ -82,7 +84,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="objectifs.js?v=2"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.49.0';
+var VERSION_APP = '1.49.1';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -747,7 +749,7 @@ function resume() {
   var st = CFG.get('station', {});
   var h = '<h1>Vérifiez avant d\'envoyer</h1><div class="sub">' + esc(st.nom) + ' · ' + dfr(J.date) + ' · ' + esc(libPer(V.periode)) + '</div>' +
     (J.retard ? '<div class="wait">📅 Rapport en retard pour le ' + dfr(J.date) + '.\nRaison : ' + esc(V.raison_retard) + '</div>' : '') + '<div class="card"><table>' +
-    '<tr><td>Employé(s) de service</td><td class="n"><b>' + esc(V.employes_service) + '</b></td></tr>';
+    '<tr><td>Employé(s) de service</td><td class="t"><b>' + esc(V.employes_service) + '</b></td></tr>';
   champs().forEach(function (f) {
     if (V[f.k] === '' && !f.req) return;
     h += '<tr><td>' + esc(f.label) + '</td><td class="n"><b>' + fmt(nb(V[f.k])) + '</b>' + (f.money ? ' <span class="unit">' + DEV + '</span>' : '') + '</td></tr>';
@@ -789,7 +791,7 @@ function ecranRecu(r, nouveau) {
     : '<div class="err">❌ Refusé par le serveur :\n' + esc(r.erreur || '') + '</div>';
   var h = '<h1>' + (nouveau ? 'Rapport enregistré' : 'Rapport') + '</h1><div class="sub">' + esc(st.nom) + ' · ' + dfr(r.date) + ' · ' + esc(libPer(r.periode)) + '</div>' + etat +
     '<div class="card center"><div class="mut">Référence</div><div class="big">' + esc(r.ref_serveur || r.ref) + '</div><div class="mut">Fait le ' + esc(r.cree_le) + '</div></div><div class="card"><table>' +
-    '<tr><td>Employé(s) de service</td><td class="n">' + esc(r.employes_service) + '</td></tr>' +
+    '<tr><td>Employé(s) de service</td><td class="t">' + esc(r.employes_service) + '</td></tr>' +
     '<tr><td>Gallons vendus</td><td class="n"><b>' + fmt(nb(r.closing_meter) - nb(r.opening_meter)) + '</b></td></tr>';
   champs().forEach(function (f) { if (r[f.k] !== '' && r[f.k] !== undefined) h += '<tr><td>' + esc(f.label) + '</td><td class="n">' + fmt(nb(r[f.k])) + (f.money ? ' <span class="unit">' + DEV + '</span>' : '') + '</td></tr>'; });
   if (r.argent_v) h += (nb(r.remis_bureau) > 0 ? '<tr><td>Remis au bureau</td><td class="n">' + fmt(nb(r.remis_bureau)) + ' <span class="unit">' + DEV + '</span><br>reçu par ' + esc(r.remis_bureau_a || '') + '</td></tr>' : '') +
@@ -2324,13 +2326,13 @@ function ecranDetail(apercu, msg, annul) {
     '<div class="mut">Réf. ' + esc(r.ref) + ' · envoyé le ' + esc(r.soumis_le) + ' par ' + esc(r.employe) + '</div>';
   if (msg) h += '<div class="okb">' + esc(msg) + '</div>';
   if (r.annule) h += '<div class="err"><b>Rapport annulé</b> le ' + esc(r.annule_le) + ' par ' + esc(r.annule_par) + '\nMotif : ' + esc(r.motif_annulation) + '\nIl ne compte plus dans les totaux ; la station peut envoyer un nouveau rapport.</div>';
-  h += '<div class="card"><table><tr><td>Prix du jour</td><td class="n">' + (r.prix === null ? '<span class="badge b-warn">aucun prix</span>' : fmt(r.prix) + ' /gal (depuis ' + dfr(r.prix_date) + ')') + '</td></tr>' +
+  h += '<div class="card"><table class="kv"><tr><td>Prix du jour</td><td class="n">' + (r.prix === null ? '<span class="badge b-warn">aucun prix</span>' : fmt(r.prix) + ' /gal (depuis ' + dfr(r.prix_date) + ')') + '</td></tr>' +
     '<tr><td>Gallons vendus</td><td class="n"><b>' + fmt(r.gallons) + '</b></td></tr>' +
     '<tr><td>Ventes attendues</td><td class="n">' + fmt(r.ventes_attendues) + '</td></tr>' +
     '<tr><td>Caisse attendue</td><td class="n">' + fmt(r.caisse_attendue) + '</td></tr>' +
     '<tr><td>Caisse comptée</td><td class="n">' + fmt(r.counted_cash) + '</td></tr>' +
-    '<tr><td><b>Écart</b></td><td class="n">' + badgeEcart(r.ecart) + '</td></tr></table></div><div class="card"><table>';
-  D.champs.forEach(function (f) { h += '<tr><td>' + esc(f.label) + '</td><td class="n">' + (f.texte ? esc(r[f.k]) : fmt(r[f.k])) + '</td></tr>'; });
+    '<tr><td><b>Écart</b></td><td class="n">' + badgeEcart(r.ecart) + '</td></tr></table></div><div class="card"><table class="kv">';
+  D.champs.forEach(function (f) { h += '<tr><td>' + esc(f.label) + '</td><td class="' + (f.texte ? 't' : 'n') + '">' + (f.texte ? esc(r[f.k]) : fmt(r[f.k])) + '</td></tr>'; });
   h += '</table></div>';
   if (r.photo_data) h += '<img class="photo" src="' + r.photo_data + '">';
   else if (r.photo_url) h += '<p><a href="' + esc(r.photo_url) + '" target="_blank">Ouvrir la photo dans Drive</a></p>';
