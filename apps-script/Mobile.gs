@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.60';
+var MOBILE_VERSION = 'm1.61';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -1473,7 +1473,7 @@ var COP_ONGLET = 'Camion (app)';
 var COP_ENTETES = ['id', 'genre', 'date', 'camion', 'client_id', 'client', 'gallons', 'prix_gal', 'montant', 'paye', 'credit', 'devise', 'bon_no', 'fournisseur', 'detail',
   'lat', 'lon', 'precision_m', 'pris_le', 'recu_le', 'fichier_id', 'appareil', 'cid', 'annule', 'note', 'recu_no'];   // m1.59 : n° du reçu donné au client (livraison, paiement), colonne ajoutée à la fin
 var COP_GENRES = ['livraison', 'paiement', 'chargement', 'achat', 'photo', 'transfert', 'reception'];   // m1.47 : transfert = propane donné à un autre camion ; reception = le camion qui reçoit confirme   // photo = preuve (compteur ou station du client, autre) pour une réclamation
-var CAM_PHOTOS = ['Compteur du client', 'Station du client', 'Autre'];
+var CAM_PHOTOS = ['Compteur du client', 'Station du client', 'Signature du client', 'Reçu signé', 'Autre'];   // m1.61 : signature du client sur le téléphone, ou photo du reçu papier signé
 var CAM_FOURNISSEURS = ['Sodigaz', 'Haiti Propane', 'Autre'];
 /* Prix et montants des livraisons : dans la monnaie des rapports de fermeture (CURRENCY), comme sur les bons du camion.
  * Un paiement ou un achat peut aussi être noté en gourdes (HTG) ou en dollars US. */
@@ -1693,7 +1693,7 @@ function camEnvoyer_(app, p) {
   }
   var gps = function (v, max) { var x = Number(v); return v === '' || v === undefined || v === null || isNaN(x) || Math.abs(x) > max ? '' : Math.round(x * 1e6) / 1e6; };
   var lat = gps(p.lat, 90), lon = gps(p.lon, 180), prec = lat === '' || lon === '' ? '' : Math.round(Number(p.precision) || 0);
-  var recuNo = genre === 'livraison' || genre === 'paiement' ? String(p.recu_no || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) : '';   // m1.59 : n° imprimé sur le reçu du client
+  var recuNo = genre === 'livraison' || genre === 'paiement' || genre === 'photo' ? String(p.recu_no || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) : '';   // m1.59 : n° imprimé sur le reçu du client
   if (lat === '' || lon === '') throw new UserError('Position GPS manquante. Allumez la localisation du téléphone, puis refaites l\'opération.', 'GPS');   // propriétaire, 26/11/2026 : toujours la position
   var lock = LockService.getScriptLock(); lock.waitLock(25000);
   try {

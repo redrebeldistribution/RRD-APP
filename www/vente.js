@@ -351,6 +351,12 @@ function vtOctets(lignes) {
   var o = [27, 64], txt = function (t) { for (var i = 0; i < t.length; i++) o.push(t.charCodeAt(i)); o.push(10); };
   o.push(27, 97, 1, 27, 69, 1); txt(sans(lignes[0])); o.push(27, 69, 0); txt(sans(lignes[1])); o.push(27, 97, 0);
   for (var i = 2; i < lignes.length; i++) {
+    if (lignes[i] && typeof lignes[i] === 'object' && lignes[i].raster) {   // m1.61 : image 1 bit (signature du client), centrée
+      var g = lignes[i].raster, bw = Math.ceil(g.w / 8), bin = atob(g.b);
+      o.push(27, 97, 1, 29, 118, 48, 0, bw & 255, bw >> 8, g.h & 255, g.h >> 8);
+      for (var k = 0; k < bin.length; k++) o.push(bin.charCodeAt(k));
+      o.push(10, 27, 97, 0); continue;
+    }
     if (/^TOTAL/.test(lignes[i])) { o.push(27, 69, 1, 29, 33, 17); txt(sans(lignes[i])); o.push(29, 33, 0, 27, 69, 0); } else txt(sans(lignes[i]));
   }
   o.push(10, 10, 10, 29, 86, 66, 0);   // avance et coupe (sans effet si l'imprimante n'a pas de couteau)
