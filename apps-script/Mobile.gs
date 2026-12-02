@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.62';
+var MOBILE_VERSION = 'm1.63';
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
 var TRANSFERTS_SHEET_ID = '1TmjlsDmogSWElqWNmPfON9S-dvouCbEgOHnWl8iPRnA';   // feuille des transferts (onglet « Agents transferts »)
@@ -1613,7 +1613,7 @@ function camInit_(app) {
     prix_defaut: defaut ? defaut.prix : 0, historique: hist, fournisseurs: CAM_FOURNISSEURS, types_photo: CAM_PHOTOS, devises: camDevises_(),
     jour: ops.filter(function (o) { return o.camion === cam.code && o.date === auj; }).map(camPourTel_), rapports: camRapportsTel_(cam.code, ops),
     autres_camions: camions_().filter(function (c) { return c.actif && (test ? c.code === CAM_TEST : c.code !== CAM_TEST && c.code !== cam.code); }).map(function (c) { return { code: 'CAM:' + c.code, nom: c.nom }; }),
-    a_recevoir: camTransferts_(ops).filter(function (t) { return t.vers === cam.code && !t.recu && t.date >= msgJour_(-14); }).map(function (t) { var s = camDe_(t.de); return { id: t.id, date: t.date, heure: t.heure, de: s ? s.nom : t.de, gallons: t.gallons }; }) };
+    a_recevoir: camTransferts_(ops).filter(function (t) { return t.vers === cam.code && !t.recu && t.date >= msgJour_(-14); }).map(function (t) { var s = camDe_(t.de); return { id: t.id, date: t.date, heure: t.heure, de: s ? s.nom : t.de, gallons: t.gallons, code: t.code }; }) };
 }
 /** Une opération envoyée par le téléphone d'un camion. Le prix vient toujours du bureau ; le chauffeur ne tape que les gallons. */
 function camEnvoyer_(app, p) {
@@ -1674,13 +1674,30 @@ function camEnvoyer_(app, p) {
     l.gallons = nombre(p.gallons, 'Nombre de gallons', true);
     if (l.gallons > 20000) throw new UserError('Plus de 20 000 gallons : vérifiez le chiffre.');
   } else if (genre === 'reception') {   // m1.47 : le camion qui reçoit confirme les gallons d'un transfert
-    var trs = camTransferts_(camOps_(8000)), tr = trs.filter(function (x) { return x.id === String(p.transfert || '') || x.cid === String(p.transfert || ''); })[0];
-    if (!tr || tr.vers !== cam.code) throw new UserError('Transfert introuvable pour ce camion. Actualisez l\'écran.');
-    if (tr.recu) return { recu: true, deja: true, cid: cid };
-    var src = camDe_(tr.de) || { code: tr.de, nom: tr.de };
-    l.client_id = 'CAM:' + src.code; l.client = src.nom; l.bon_no = tr.id;
-    l.gallons = nombre(p.gallons, 'Nombre de gallons reçus', true);
-    if (Math.abs(l.gallons - (Number(tr.gallons) || 0)) >= 1) note = (note ? note + ' ; ' : '') + 'Écart : ' + tr.gallons + ' gal envoyés, ' + l.gallons + ' reçus';
+    /* m1.63 : ou avec le code du transfert (5 caractères, fait sur le téléphone qui donne, sans signal). Si le transfert n'est pas encore
+     * arrivé au bureau, la réception est gardée avec son code et s'apparie toute seule quand il arrive. */
+    var opsT = camOps_(8000), trs = camTransferts_(opsT), code = trCodeNet_(p.code), tr = null;
+    if (p.transfert) tr = trs.filter(function (x) { return x.id === String(p.transfert) || x.cid === String(p.transfert); })[0] || null;
+    if (!tr && code) {
+      if (!trCodeOk_(code)) throw new UserError('Code de transfert faux. Vérifiez les 5 caractères avec le chauffeur qui donne.');
+      tr = trs.filter(function (x) { return x.code === code && !x.recu; })[0] || trs.filter(function (x) { return x.code === code; })[0] || null;
+      var dejaCode = opsT.filter(function (o) { return o.genre === 'reception' && !o.annule && o.recu_no === code; })[0];
+      if (dejaCode && dejaCode.cid === cid) return { recu: true, deja: true, cid: cid };   // même envoi répété
+      if (dejaCode) throw new UserError('Ce code de transfert a déjà servi (' + dejaCode.date + ').');
+    }
+    if (tr) {
+      if (tr.vers !== cam.code) throw new UserError('Ce transfert est pour un autre camion (' + (tr.vers_nom || tr.vers) + ').');
+      if (tr.recu) return { recu: true, deja: true, cid: cid };
+      var src = camDe_(tr.de) || { code: tr.de, nom: tr.de };
+      l.client_id = 'CAM:' + src.code; l.client = src.nom; l.bon_no = tr.id;
+      l.gallons = nombre(p.gallons, 'Nombre de gallons reçus', true);
+      if (Math.abs(l.gallons - (Number(tr.gallons) || 0)) >= 1) note = (note ? note + ' ; ' : '') + 'Écart : ' + tr.gallons + ' gal envoyés, ' + l.gallons + ' reçus';
+    } else if (code) {
+      l.client_id = ''; l.client = 'Camion (code ' + code + ')'; l.bon_no = '';
+      l.gallons = nombre(p.gallons, 'Nombre de gallons reçus', true);
+      note = (note ? note + ' ; ' : '') + 'Transfert du camion qui donne pas encore reçu au bureau';
+    } else throw new UserError('Transfert introuvable pour ce camion. Actualisez l\'écran ou entrez le code du transfert.');
+    if (l.gallons > 20000) throw new UserError('Plus de 20 000 gallons : vérifiez le chiffre.');
   } else if (genre === 'chargement') {
     l.fournisseur = String(p.fournisseur || '').trim().slice(0, 60);
     if (!l.fournisseur) throw new UserError('Choisissez le fournisseur.');
@@ -1693,7 +1710,8 @@ function camEnvoyer_(app, p) {
   }
   var gps = function (v, max) { var x = Number(v); return v === '' || v === undefined || v === null || isNaN(x) || Math.abs(x) > max ? '' : Math.round(x * 1e6) / 1e6; };
   var lat = gps(p.lat, 90), lon = gps(p.lon, 180), prec = lat === '' || lon === '' ? '' : Math.round(Number(p.precision) || 0);
-  var recuNo = genre === 'livraison' || genre === 'paiement' || genre === 'photo' ? String(p.recu_no || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) : '';   // m1.59 : n° imprimé sur le reçu du client
+  var recuNo = genre === 'reception' ? (code || '') : ['livraison', 'paiement', 'photo', 'transfert'].indexOf(genre) >= 0 ? String(p.recu_no || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) : '';
+  if (genre === 'transfert' && recuNo && !trCodeOk_(recuNo)) recuNo = '';   // m1.63 : code du transfert (fait sur le téléphone qui donne)   // m1.59 : n° imprimé sur le reçu du client
   if (lat === '' || lon === '') throw new UserError('Position GPS manquante. Allumez la localisation du téléphone, puis refaites l\'opération.', 'GPS');   // propriétaire, 26/11/2026 : toujours la position
   var lock = LockService.getScriptLock(); lock.waitLock(25000);
   try {
@@ -1739,6 +1757,7 @@ function camListe_(p) {
     soldes: soldes,
     transferts: camTransferts_(toutes).filter(function (x) { return (x.date >= du && x.date <= au) || !x.recu; }).filter(function (x) { return filtre ? (x.de === filtre || x.vers === filtre) : x.de !== CAM_TEST; })
       .map(function (x) { x.de_nom = noms[x.de] || x.de; return x; }),
+    receptions_seules: camReceptionsSeules_(toutes).filter(function (x) { return filtre ? x.camion === filtre : x.camion !== CAM_TEST; }).map(function (x) { x.camion_nom = noms[x.camion] || x.camion; return x; }),   // m1.63
     ops: ops.map(function (o) { var x = camPourTel_(o); x.id = o.id; x.camion_nom = noms[o.camion] || o.camion; x.fichier = o.fichier_id; x.lat = o.lat; x.lon = o.lon; x.prec = o.prec; x.annule = o.annule; x.note = o.note; return x; }) };
 }
 /** Le bureau crée un client ou change son prix (aussi le prix par défaut, id = DEFAUT). Le changement ne touche pas les livraisons déjà reçues. */
@@ -2820,14 +2839,30 @@ function rappelsSoir_(auj) {
 }
 
 /* ---------------- 3. Transferts d'un camion à un autre ---------------- */
-function camTransferts_(ops) {   // chaque transfert avec sa réception (ou non)
-  var rec = {}; ops.forEach(function (o) { if (o.genre === 'reception' && !o.annule && o.bon_no) rec[o.bon_no] = o; });
+/* m1.63 : code d'un transfert entre camions = 2 lettres du téléphone + compteur (2) + caractère de contrôle (Luhn mod 32).
+ * Fait sur le téléphone qui donne, sans signal ; une faute de frappe est vue tout de suite sur le téléphone qui reçoit. */
+var TR_ALPHA = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+function trCodeNet_(v) { return String(v || '').toUpperCase().replace(/[^0-9A-Z]/g, ''); }
+function trCodeOk_(c) {
+  c = trCodeNet_(c); if (c.length !== 5) return false;
+  var sum = 0, f = 1;
+  for (var i = c.length - 1; i >= 0; i--) { var k = TR_ALPHA.indexOf(c.charAt(i)); if (k < 0) return false; var a = f * k; f = f === 1 ? 2 : 1; sum += Math.floor(a / 32) + a % 32; }
+  return sum % 32 === 0;
+}
+function camTransferts_(ops) {   // chaque transfert avec sa réception (ou non) — par n° du transfert, ou par son code (m1.63)
+  var rec = {}, parCode = {};
+  ops.forEach(function (o) { if (o.genre === 'reception' && !o.annule) { if (o.bon_no) rec[o.bon_no] = o; else if (o.recu_no) parCode[o.recu_no] = o; } });
   return ops.filter(function (o) { return o.genre === 'transfert' && !o.annule; }).map(function (o) {
-    var r = rec[o.id] || null, dest = String(o.client_id || '').replace(/^CAM:/, '');
-    return { id: o.id, cid: o.cid, date: o.date, heure: o.pris_le.slice(11, 16), de: o.camion, vers: dest, vers_nom: o.client, gallons: o.gallons, fichier: o.fichier_id, note: o.note,
+    var dest = String(o.client_id || '').replace(/^CAM:/, ''), pc = o.recu_no && parCode[o.recu_no], r = rec[o.id] || (pc && pc.camion === dest ? pc : null);   // par code : seulement le camion choisi
+    return { id: o.id, cid: o.cid, date: o.date, heure: o.pris_le.slice(11, 16), de: o.camion, vers: dest, vers_nom: o.client, gallons: o.gallons, fichier: o.fichier_id, note: o.note, code: o.recu_no || '',
       recu: !!r, recu_gal: r ? r.gallons : '', recu_le: r ? r.pris_le : '', recu_par: r ? (r.detail === 'confirmé par le bureau' ? 'bureau' : 'camion') : '', recu_fichier: r ? r.fichier_id : '',
       ecart: r ? Math.round(((Number(r.gallons) || 0) - (Number(o.gallons) || 0)) * 100) / 100 : '' };
   });
+}
+function camReceptionsSeules_(ops) {   // m1.63 : réceptions faites avec un code dont le transfert n'est pas (encore) au bureau
+  var codes = {}; ops.forEach(function (o) { if (o.genre === 'transfert' && !o.annule && o.recu_no) codes[o.recu_no] = String(o.client_id || '').replace(/^CAM:/, ''); });
+  return ops.filter(function (o) { return o.genre === 'reception' && !o.annule && !o.bon_no && o.recu_no && codes[o.recu_no] !== o.camion; })
+    .map(function (o) { return { id: o.id, date: o.date, heure: o.pris_le.slice(11, 16), camion: o.camion, code: o.recu_no, gallons: o.gallons, note: o.note }; });
 }
 function camTransfertConfirmer_(ctx, p) {
   var ops = camOps_(8000), t = camTransferts_(ops).filter(function (x) { return x.id === String(p.id || ''); })[0];
@@ -2882,6 +2917,9 @@ function alertes_() {
       var dn = (camDe_(t.de) || { nom: t.de }).nom;
       if (!t.recu && sugJours_(t.date, auj) >= 1) l.push('Transfert ' + dn + ' → ' + t.vers_nom + ' du ' + jFr_(t.date) + ' : ' + t.gallons + ' gal, pas encore confirmé par le camion qui reçoit');
       else if (t.recu && Math.abs(t.ecart) >= 1) l.push('Transfert ' + dn + ' → ' + t.vers_nom + ' du ' + jFr_(t.date) + ' : ' + t.gallons + ' gal envoyés, ' + t.recu_gal + ' reçus (écart ' + t.ecart + ')');
+    });
+    camReceptionsSeules_(ops).filter(function (x) { return x.camion !== CAM_TEST && sugJours_(x.date, auj) >= 1; }).forEach(function (x) {   // m1.63
+      l.push((camDe_(x.camion) || { nom: x.camion }).nom + ' a reçu ' + x.gallons + ' gal le ' + jFr_(x.date) + ' avec le code ' + x.code + ', mais le transfert du camion qui donne n\'est pas arrivé au bureau');
     });
     camRapportsVue_(msgJour_(-7), hier, '').filter(function (r) { return !r.fait; }).forEach(function (r) { l.push(r.camion_nom + ' – ' + jFr_(r.date) + ' : opérations sans rapport du jour'); });
     camRapportsVue_(msgJour_(-7), hier, '').filter(function (r) { return r.fait && Math.abs(Number(r.difference) || 0) >= 1; }).forEach(function (r) { l.push(r.camion_nom + ' – ' + jFr_(r.date) + ' : écart d\'argent ' + r.difference + ' HTD'); });
