@@ -1537,10 +1537,9 @@ function cmRecuNo(l, date) {
   ((CM.d && CM.d.jour) || []).forEach(function (o) { voir(o.recu_no); });   // si le téléphone a été vidé, le bureau connaît les n° du jour
   return pref + ('00' + (max + 1)).slice(-3);
 }
-function cmRecuArgent(v, dev) {   // pour le client : en gourdes, avec les HTD entre parenthèses (HTD = HTG ÷ 5)
+function cmRecuArgent(v, dev) {   // propriétaire 01/12/2026 : sur le reçu du client, les montants restent dans la monnaie de l'opération (HTD pour les livraisons)
   var n = function (x) { return Number(x).toLocaleString('fr-FR', { maximumFractionDigits: 2 }).replace(/\s/g, ' '); }, d = devA(dev || cmDev());
-  if (d === 'HTD') return [n(Math.round(Number(v) * 500) / 100) + ' HTG', '(' + n(v) + ' HTD)'];
-  return [n(v) + ' ' + (d === 'HTG' ? 'HTG' : d), ''];
+  return [n(v) + ' ' + d, ''];
 }
 function cmRecuLignes(o, sansSignature) {
   var cam = CFG.get('camion', {}) || {}, d = o.date ? o.date.slice(8, 10) + '/' + o.date.slice(5, 7) + '/' + o.date.slice(0, 4) : '';
