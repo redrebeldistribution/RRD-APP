@@ -244,3 +244,27 @@ function pointagePhoto_(p) {
   var f = DriveApp.getFileById(id);
   return { nom: f.getName(), photo: 'data:image/jpeg;base64,' + Utilities.base64Encode(f.getBlob().getBytes()) };
 }
+/** m1.65 (propriétaire 02/12/2026) : direction — un nom écrit à la main au pointage (« hors RH ») devient une fiche RH en un geste,
+ *  et ses pointages déjà faits sont rattachés à cette fiche. Si une fiche porte déjà ce nom, on la rattache sans en créer une autre. */
+function pointageRh_(ctx, p) {
+  var nom = String(p.employe || '').replace(/\s+/g, ' ').trim().slice(0, 80), lieu = String(p.affectation || '').trim().slice(0, 20);
+  if (nom.length < 2) throw new UserError('Nom manquant.');
+  var cle = nom.toLowerCase(), cree = false, id;
+  var lock = LockService.getScriptLock(); lock.waitLock(25000);
+  try {
+    var emp = rhLire_(RHE), ex = emp.filter(function (e) { return e.statut !== 'parti' && String((e.prenom ? e.prenom + ' ' : '') + e.nom).replace(/\s+/g, ' ').trim().toLowerCase() === cle; })[0];
+    if (ex) id = ex.id;
+    else {
+      var parts = nom.split(' ');
+      id = rhId_('EMP-', emp); cree = true;
+      rhAjouter_(RHE, { id: id, cree_le: maintenant_(), par: ctx.nom, nom: parts.length > 1 ? parts.slice(1).join(' ') : nom, prenom: parts.length > 1 ? parts[0] : '',
+        affectation: lieu, statut: 'actif', notes: 'Fiche créée depuis le pointage (nom écrit sur le téléphone).', modifie_le: maintenant_(), modifie_par: ctx.nom });
+    }
+    var sh = ptFeuille_(), cId = PT_ENTETES.indexOf('employe_id') + 1, n = 0;
+    ptLire_(20000).forEach(function (r) { if (!r.employe_id && r.employe.toLowerCase() === cle) { sh.getRange(r.ligne, cId).setValue(id); n++; } });
+    journal_(ctx, 'pointage-rh', nom + ' → ' + id + (cree ? ' (nouvelle fiche)' : ' (fiche existante)') + ', ' + n + ' pointage(s) rattaché(s)');
+  } finally { lock.releaseLock(); }
+  var d = pointageBureau_({ du: p.du, au: p.au, lieu: p.lieu_filtre || '' });
+  d.rh_msg = nom + (cree ? ' ajouté(e) aux RH (' + id + ')' : ' rattaché(e) à la fiche RH ' + id) + ' : ' + n + ' pointage(s) relié(s). Le nom sera dans la liste des téléphones à la prochaine synchronisation.';
+  return d;
+}

@@ -14,7 +14,8 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.64';
+var MOBILE_VERSION = 'm1.65';
+/* m1.65 (propriétaire 02/12/2026) : pointage — un nom « hors RH » devient une fiche RH en un geste depuis l'onglet Pointage (pointageRh_). */
 /* m1.64 (propriétaire 02/12/2026) : pointage des employés avec selfie et GPS, sur tous les téléphones de station et de camion (fichier Pointage.gs). */
 /* m1.47 (propriétaire 28/11/2026) : transferts de propane entre camions, contrôle des dépôts et bordereaux, rappels automatiques en créole
  * (textes approuvés), page Alertes, demandes de livraison et candidatures du site, RH ; une station peut utiliser la version web (iPhone). */
@@ -773,6 +774,7 @@ function direction_(app, sous, p) {
     case 'pointage': exiger_(ctx, ['management', 'accounting']); return pointageBureau_(p);   // m1.64
     case 'pointageDecider': exiger_(ctx, ['management']); return pointageDecider_(ctx, p);
     case 'pointageLieu': exiger_(ctx, ['management']); return pointageLieu_(ctx, p);
+    case 'pointageRh': exiger_(ctx, ['management']); return pointageRh_(ctx, p);   // m1.65
     case 'pointagePhoto': exiger_(ctx, ['management', 'accounting']); return pointagePhoto_(p);
     default: throw new UserError('Action inconnue.');
   }
