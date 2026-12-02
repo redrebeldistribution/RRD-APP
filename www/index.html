@@ -31,7 +31,7 @@
   .row { display:flex; gap:8px; } .row > * { flex:1; min-width:0; } input[type=date] { min-width:0; }
   .bar { position:fixed; left:0; right:0; bottom:0; padding:10px 14px calc(10px + env(safe-area-inset-bottom)); background:var(--bg); border-top:1px solid var(--line); }
   .bar .in { max-width:560px; margin:0 auto; display:flex; gap:8px; } .bar button { flex:1; }
-  .card { border:1px solid var(--line); border-radius:12px; padding:12px; margin:8px 0; }
+  .card { border:1px solid var(--line); border-radius:12px; padding:12px; margin:8px 0; overflow-x:auto; }   /* filet de sécurité : un tableau trop large défile dans sa carte au lieu de sortir de l'écran */
   .big { font-size:26px; font-weight:600; letter-spacing:.5px; }
   .err { background:#fef2f2; color:var(--bad); border-radius:10px; padding:10px 12px; margin:10px 0; white-space:pre-line; }
   .okb { background:#f0fdf4; color:var(--ok); border-radius:10px; padding:10px 12px; margin:10px 0; }
@@ -80,11 +80,11 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 </script>
 <script src="vente.js?v=7"></script>
 <script src="qrcode.min.js?v=1"></script>
-<script src="magasin.js?v=2"></script>
+<script src="magasin.js?v=3"></script>
 <script src="objectifs.js?v=2"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.49.1';
+var VERSION_APP = '1.49.2';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -755,16 +755,16 @@ function resume() {
     h += '<tr><td>' + esc(f.label) + '</td><td class="n"><b>' + fmt(nb(V[f.k])) + '</b>' + (f.money ? ' <span class="unit">' + DEV + '</span>' : '') + '</td></tr>';
     if (f.k === 'closing_meter') h += '<tr><td>Gallons vendus</td><td class="n"><b>' + fmt(nb(V.closing_meter) - nb(V.opening_meter)) + '</b></td></tr>';
   });
-  if (V.other_cash_in_detail) h += '<tr><td>D\'où viennent les autres entrées</td><td class="n">' + esc(V.other_cash_in_detail) + '</td></tr>';
-  if (V.other_expenses_detail) h += '<tr><td>Détail dépenses</td><td class="n">' + esc(V.other_expenses_detail) + '</td></tr>';
+  if (V.other_cash_in_detail) h += '<tr><td>D\'où viennent les autres entrées</td><td class="t">' + esc(V.other_cash_in_detail) + '</td></tr>';
+  if (V.other_expenses_detail) h += '<tr><td>Détail dépenses</td><td class="t">' + esc(V.other_expenses_detail) + '</td></tr>';
   if (argentOn()) {
     if (nb(V.remis_bureau) > 0) h += '<tr><td>Remis au bureau</td><td class="n"><b>' + fmt(nb(V.remis_bureau)) + '</b> <span class="unit">' + DEV + '</span><br>reçu par ' + esc(V.remis_bureau_a) + '</td></tr>';
-    if (nb(V.bank_deposit) > 0) h += '<tr><td>Dépôt fait par</td><td class="n">' + esc(V.depot_par) + '</td></tr>';
-    if (nb(V.counted_cash) > 0) h += '<tr><td>Caisse gardée par</td><td class="n">' + esc(V.caisse_par) + '</td></tr>';
+    if (nb(V.bank_deposit) > 0) h += '<tr><td>Dépôt fait par</td><td class="t">' + esc(V.depot_par) + '</td></tr>';
+    if (nb(V.counted_cash) > 0) h += '<tr><td>Caisse gardée par</td><td class="t">' + esc(V.caisse_par) + '</td></tr>';
   }
-  if (V.notes) h += '<tr><td>Notes</td><td class="n">' + esc(V.notes) + '</td></tr>';
-  if (V.explication_controle && (V.confirme_codes || []).length) h += '<tr><td>⚠️ Explication</td><td class="n">' + esc(V.explication_controle) + '</td></tr>';
-  h += '<tr><td>Photo</td><td class="n">' + (PHOTO ? (V.photo_source === 'galerie' ? 'oui (galerie : ' + esc(V.photo_galerie || '') + ')' : 'oui') : 'non') + '</td></tr></table></div>' +
+  if (V.notes) h += '<tr><td>Notes</td><td class="t">' + esc(V.notes) + '</td></tr>';
+  if (V.explication_controle && (V.confirme_codes || []).length) h += '<tr><td>⚠️ Explication</td><td class="t">' + esc(V.explication_controle) + '</td></tr>';
+  h += '<tr><td>Photo</td><td class="t">' + (PHOTO ? (V.photo_source === 'galerie' ? 'oui (galerie : ' + esc(V.photo_galerie || '') + ')' : 'oui') : 'non') + '</td></tr></table></div>' +
     (venteOn() ? '<div id="vtCtl"></div>' : '') +
     '<div class="note">Après l\'envoi, le rapport ne peut plus être modifié. Montants en ' + DEV + '.</div>';
   view(h, '<button class="sec" onclick="ecranFormulaire()">Modifier</button><button id="bEnv" onclick="enregistrerRapport()">Envoyer</button>');
@@ -795,7 +795,7 @@ function ecranRecu(r, nouveau) {
     '<tr><td>Gallons vendus</td><td class="n"><b>' + fmt(nb(r.closing_meter) - nb(r.opening_meter)) + '</b></td></tr>';
   champs().forEach(function (f) { if (r[f.k] !== '' && r[f.k] !== undefined) h += '<tr><td>' + esc(f.label) + '</td><td class="n">' + fmt(nb(r[f.k])) + (f.money ? ' <span class="unit">' + DEV + '</span>' : '') + '</td></tr>'; });
   if (r.argent_v) h += (nb(r.remis_bureau) > 0 ? '<tr><td>Remis au bureau</td><td class="n">' + fmt(nb(r.remis_bureau)) + ' <span class="unit">' + DEV + '</span><br>reçu par ' + esc(r.remis_bureau_a || '') + '</td></tr>' : '') +
-    (r.depot_par ? '<tr><td>Dépôt fait par</td><td class="n">' + esc(r.depot_par) + '</td></tr>' : '') + (r.caisse_par ? '<tr><td>Caisse gardée par</td><td class="n">' + esc(r.caisse_par) + '</td></tr>' : '');
+    (r.depot_par ? '<tr><td>Dépôt fait par</td><td class="t">' + esc(r.depot_par) + '</td></tr>' : '') + (r.caisse_par ? '<tr><td>Caisse gardée par</td><td class="t">' + esc(r.caisse_par) + '</td></tr>' : '');
   h += '</table></div><p class="mut">Une erreur ? Prévenez le bureau : il peut annuler le rapport pour que vous puissiez le refaire.</p>';
   view(h, '<button onclick="accueil()">Retour</button>');
 }
@@ -2467,7 +2467,7 @@ function ongletCamion(data, msg) {
     if (!d.ops.length) h += '<p class="mut">Aucune opération pour ces dates.</p>';
     else h += '<table><tr><th>Date</th><th>Opération</th><th class="n">Détail</th><th></th></tr>' + d.ops.map(function (o, i) {
       return '<tr' + (o.annule ? ' style="opacity:.5"' : '') + '><td>' + dfr(o.date).slice(0, 5) + '<div class="mut">' + esc(o.heure) + '</div></td><td><b>' + esc(o.client || o.fournisseur || o.detail) + '</b>' + (o.annule ? ' <span class="badge">annulée</span>' : '') +
-        '<div class="mut">' + (CM_NOMS[o.genre] || esc(o.genre)) + ' · ' + esc(o.camion_nom) + (o.recu_no ? ' · reçu n° ' + esc(o.recu_no) : '') + (o.bon_no ? ' · bon n° ' + esc(o.bon_no) : '') + (o.note ? ' · ' + esc(o.note) : '') + '</div></td><td class="n">' + cmLigne(o).replace(/ · /g, '<br>') + '</td>' +
+        '<div class="mut">' + (CM_NOMS[o.genre] || esc(o.genre)) + ' · ' + esc(o.camion_nom) + (o.recu_no ? ' · reçu n° ' + esc(o.recu_no) : '') + (o.bon_no ? ' · bon n° ' + esc(o.bon_no) : '') + (o.note ? ' · ' + esc(o.note) : '') + '</div></td><td class="t">' + cmLigne(o).replace(/ · /g, '<br>') + '</td>' +
         '<td class="n">' + (o.fichier ? '<button class="sec" style="padding:6px 10px" onclick="phVoir(\'' + esc(o.fichier) + '\',' + i + ')">Voir</button>' : '') +
         (o.lat !== '' && o.lat !== undefined ? '<div><a target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + o.lat + ',' + o.lon + '">📍 lieu</a>' + (Number(o.prec) > 100 ? '<div class="mut">±' + Math.round(o.prec) + ' m</div>' : '') + '</div>' : '<div class="mut">sans position</div>') +
         (dir && !o.annule ? '<div><a href="#" onclick="camAnnulerOp(\'' + esc(o.id) + '\');return false">Annuler</a></div>' : '') + '</td></tr><tr><td colspan="4" id="phv' + i + '" style="border:0;padding:0"></td></tr>';
