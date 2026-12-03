@@ -54,6 +54,17 @@
   .badge { display:inline-block; padding:2px 8px; border-radius:20px; font-size:12px; background:var(--sec); }
   .ph3 { display:flex; gap:8px; margin:12px 0; } .ph3 button { flex:1; padding:14px 4px; font-size:15px; line-height:1.35; }
   .ph3 button.fait { background:#dcfce7; color:var(--ok); } .ph3 button.att { background:#fef3c7; color:var(--warn); }
+  /* m1.70 : pointage bien visible */
+  .ptCarte { margin:14px 0; padding:14px; border-radius:18px; background:linear-gradient(135deg,#1e3a8a,#2563eb); color:#fff; box-shadow:0 6px 18px rgba(30,58,138,.35); cursor:pointer; }
+  .ptCarteT { display:flex; align-items:center; gap:12px; } .ptCarteT b { font-size:22px; letter-spacing:1.5px; }
+  .ptCarteI { font-size:38px; line-height:1; background:rgba(255,255,255,.18); border-radius:50%; width:56px; height:56px; display:flex; align-items:center; justify-content:center; flex:none; }
+  .ptCarteS { font-size:13px; opacity:.9; margin-top:2px; }
+  .ptCarteB { display:flex; gap:10px; margin:14px 0 4px; }
+  .ptBtn { flex:1; min-height:64px; border:none; border-radius:14px; font-size:19px; font-weight:800; letter-spacing:1px; color:#fff !important; box-shadow:0 3px 0 rgba(0,0,0,.25); }
+  .ptBtn:active { transform:translateY(2px); box-shadow:none; } .ptBtn small { font-size:12px; font-weight:600; letter-spacing:0; opacity:.9; }
+  .ptArr { background:#16a34a !important; } .ptDep { background:#dc2626 !important; }
+  .ptCarte .ptBtn { border:2px solid rgba(255,255,255,.7); }
+  .ptCarteP { font-size:13px; margin-top:10px; background:rgba(255,255,255,.14); border-radius:10px; padding:7px 10px; }
   .phg { display:grid; grid-template-columns:repeat(10,1fr); gap:3px; margin:8px 0; } .phg div { text-align:center; font-size:11px; padding:5px 0; border-radius:6px; background:var(--sec); color:var(--mut); }
   .phg .g3 { background:#dcfce7; color:var(--ok); } .phg .g1 { background:#fef3c7; color:var(--warn); } .phg .g0 { background:#fee2e2; color:var(--bad); }
   .b-ok { background:#dcfce7; color:var(--ok); } .b-bad { background:#fee2e2; color:var(--bad); } .b-warn { background:#fef3c7; color:var(--warn); }
@@ -82,10 +93,10 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="qrcode.min.js?v=1"></script>
 <script src="magasin.js?v=3"></script>
 <script src="objectifs.js?v=2"></script>
-<script src="pointage.js?v=4"></script>
+<script src="pointage.js?v=5"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.54.0';
+var VERSION_APP = '1.55.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer

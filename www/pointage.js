@@ -100,8 +100,12 @@ function ptAccueilHtml() {
   if (!ptPossible()) return '';
   var l = PT.local || [];
   var q = ptQui(l), n = q.presents.length;
-  return '<button class="sec" style="width:100%;margin-top:10px" onclick="PT.att=null;PT.oubli=false;ecranPointage()">🕘 Pointage — arrivée / départ' +
-    (n ? '<br><span style="font-size:13px">Au travail : ' + q.presents.map(function (r) { return esc(r.employe); }).join(', ') + '</span>' : '') + '</button>';
+  /* m1.70 (propriétaire, 02/12/2026) : bouton de pointage bien visible — carte bleue, deux gros boutons vert / rouge. */
+  var ouvrir = 'PT.att=null;PT.oubli=false;ecranPointage()';
+  return '<div class="ptCarte" onclick="' + ouvrir + '">' +
+    '<div class="ptCarteT"><span class="ptCarteI">🕘</span><div><b>POINTAGE</b><div class="ptCarteS">Arrivée et départ des employés · selfie + GPS</div></div></div>' +
+    '<div class="ptCarteB"><button class="ptBtn ptArr" onclick="event.stopPropagation();' + ouvrir + '">▶ ARRIVÉE</button><button class="ptBtn ptDep" onclick="event.stopPropagation();' + ouvrir + '">■ DÉPART</button></div>' +
+    '<div class="ptCarteP">' + (n ? '🟢 Au travail : ' + q.presents.map(function (r) { return esc(r.employe); }).join(', ') : 'Personne n\'a pointé son arrivée.') + '</div></div>';
 }
 function ptRetour() { PT.msg = ''; PT.att = null; PT.oubli = false; if (ptCamion()) camAccueil(); else accueil(); }
 
@@ -136,8 +140,8 @@ function ecranPointage(msg, err) {
       '<div id="ptAutreB" class="' + (PT.autre ? '' : 'hidden') + '"><label for="ptAutre">Écrivez votre prénom et nom</label><input id="ptAutre" list="ptNomsL" autocomplete="off" maxlength="80"><datalist id="ptNomsL">' +
       noms.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></div>';
     if (PT.oubli) h += '<div class="wait">Pointage oublié (3 derniers jours) : choisissez votre nom, puis l\'arrivée ou le départ oublié. Il faut quand même un selfie maintenant, et la direction confirmera. <a href="#" onclick="PT.oubli=false;ecranPointage();return false">Annuler</a></div>' +
-      '<div class="ph3"><button onclick="ptCommencer(\'entree\')">🟢<br><b>Arrivée oubliée</b></button><button onclick="ptCommencer(\'sortie\')">🔴<br><b>Départ oublié</b></button></div>';
-    else h += '<div class="ph3"><button onclick="ptCommencer(\'entree\')">🟢<br><b>Arrivée</b></button><button onclick="ptCommencer(\'sortie\')">🔴<br><b>Départ</b></button></div>' +
+      '<div class="ptCarteB"><button class="ptBtn ptArr" onclick="ptCommencer(\'entree\')">▶ ARRIVÉE<br><small>oubliée</small></button><button class="ptBtn ptDep" onclick="ptCommencer(\'sortie\')">■ DÉPART<br><small>oublié</small></button></div>';
+    else h += '<div class="ptCarteB"><button class="ptBtn ptArr" onclick="ptCommencer(\'entree\')">▶ ARRIVÉE</button><button class="ptBtn ptDep" onclick="ptCommencer(\'sortie\')">■ DÉPART</button></div>' +
       '<p class="mut">Touchez Arrivée ou Départ, puis prenez un selfie (votre visage, maintenant). L\'heure et la position du téléphone sont notées. ' +
       'Vous avez oublié de pointer ? <a href="#" onclick="ptOubli();return false">Rattraper un pointage oublié</a>.</p>';
     h += '<h2>Au travail maintenant</h2>' + (q.presents.length ? '<div class="note">' + q.presents.map(function (r) { return '🟢 ' + esc(r.employe) + ' — depuis ' + esc(r.heure); }).join('<br>') + '</div>' : '<p class="mut">Personne.</p>');
