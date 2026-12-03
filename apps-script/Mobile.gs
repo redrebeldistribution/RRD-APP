@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.67';
+var MOBILE_VERSION = 'm1.68';
 /* m1.67 (propriétaire 02/12/2026) : pointage — comparaison automatique du selfie avec la photo de référence (Amazon Rekognition) quand les clés AWS sont dans les propriétés du script ; sous 90 % → à confirmer. */
 /* m1.66 (propriétaire 02/12/2026) : pointage — contrôle « visage présent » fait sur le téléphone (colonne visage) ; photo de référence par employé et comparaison côte à côte au bureau. */
 /* m1.65 (propriétaire 02/12/2026) : pointage — un nom « hors RH » devient une fiche RH en un geste depuis l'onglet Pointage (pointageRh_). */
