@@ -40,11 +40,20 @@ function ptLire_(max) {
   var sh = ptFeuille_(), n = sh.getLastRow();
   if (n < 2) return [];
   var from = max ? Math.max(2, n - max + 1) : 2;
-  return sh.getRange(from, 1, n - from + 1, PT_ENTETES.length).getValues().map(function (r, i) {
+  /* m1.68 : Sheets transforme « 2026-12-02 » et « 18:42 » en vraies dates à l'ajout de la ligne. On relit alors le texte
+   * affiché (jamais l'heure recalculée : un temps seul est daté de 1899 et le fuseau d'époque le décalerait). */
+  var rg = sh.getRange(from, 1, n - from + 1, PT_ENTETES.length), val = rg.getValues(), aff = rg.getDisplayValues();
+  return val.map(function (r, i) {
     var o = { ligne: from + i };
-    PT_ENTETES.forEach(function (k, j) { o[k] = r[j] instanceof Date ? phTexte_(r[j]) : String(r[j] === null ? '' : r[j]); });
+    PT_ENTETES.forEach(function (k, j) { o[k] = r[j] instanceof Date ? ptDateTexte_(k, r[j], aff[i][j]) : String(r[j] === null ? '' : r[j]); });
     return o;
   }).filter(function (o) { return o.cid; });
+}
+function ptDateTexte_(k, v, affiche) {
+  var a = String(affiche || '').trim(), m;
+  if (k === 'date') return /^\d{4}-\d{2}-\d{2}$/.test(a) ? a : Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
+  if (k === 'heure' || k === 'heure_declaree') return (m = a.match(/^(\d{1,2}):(\d{2})/)) ? ('0' + m[1]).slice(-2) + ':' + m[2] : a;
+  return (m = a.match(/^(\d{4}-\d{2}-\d{2}) (\d{1,2}):(\d{2}):(\d{2})$/)) ? m[1] + ' ' + ('0' + m[2]).slice(-2) + ':' + m[3] + ':' + m[4] : phTexte_(v);
 }
 function ptLieux_() {
   var o = {};
