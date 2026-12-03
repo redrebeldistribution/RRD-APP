@@ -1,4 +1,4 @@
-/* ======================= Pointage des employés (application 1.52.0, serveur m1.65, propriétaire 02/12/2026) =======================
+/* ======================= Pointage des employés (application 1.53.0, serveur m1.66, propriétaire 02/12/2026) =======================
  * Sur le téléphone d'une station ou d'un camion, chaque employé pointe son arrivée et son départ : son nom, un selfie pris maintenant
  * (appareil photo de devant, jamais la galerie), l'heure et la position GPS. Plusieurs employés peuvent pointer sur le même téléphone,
  * et la même personne plusieurs fois dans la journée.
@@ -16,7 +16,7 @@ function ptPossible() { var r = CFG.get('role', ''); return !!CFG.get('jeton', '
 function ptMiens() { var c = ptLieu(); return phTous().then(function (l) { PT.local = l.filter(function (r) { return r.genre === 'pointage' && r.station === c; }); return PT.local; }); }
 function ptCorps(r) {
   return ['pointer', { payload: { cid: r.cid, pris_ms: r.pris_ms, photo: r.photo, employe_id: r.employe_id || '', employe: r.employe, sens: r.sens, oubli: r.oubli ? 1 : 0,
-    heure_declaree: r.heure_declaree || '', lat: r.lat === undefined ? '' : r.lat, lon: r.lon === undefined ? '' : r.lon, precision: r.precision || '', motif: r.motif || '' } }];
+    heure_declaree: r.heure_declaree || '', visage: r.visage || '?', lat: r.lat === undefined ? '' : r.lat, lon: r.lon === undefined ? '' : r.lon, precision: r.precision || '', motif: r.motif || '' } }];
 }
 function ptFond() {
   if (!ptPossible()) return Promise.resolve([]);
@@ -50,7 +50,11 @@ function ptPosition() {
 }
 /* Selfie : appareil photo de devant, pris maintenant. */
 function ptSelfie(suite) {
-  var C = NAT.Camera, repli = function () { var i = $('ptInput'); if (!i) return; i.value = ''; i.click(); };
+  var C = NAT.Camera, repli = function () {   // champ fichier hors de l'écran (#app est refait à chaque écran)
+    var i = document.getElementById('ptInputG');
+    if (!i) { i = document.createElement('input'); i.type = 'file'; i.id = 'ptInputG'; i.accept = 'image/*'; i.setAttribute('capture', 'user'); i.className = 'hidden'; i.onchange = function () { ptFichier(i); }; document.body.appendChild(i); }
+    i.value = ''; i.click();
+  };
   toast('Ouverture de l\'appareil photo…');
   if (!C || PT.repli) return repli();
   var appel;
@@ -86,7 +90,8 @@ function ptRetour() { PT.msg = ''; PT.att = null; PT.oubli = false; if (ptCamion
 /* ---------- Écran de pointage ---------- */
 function ecranPointage(msg, err) {
   if (!ptPossible()) return;
-  if (msg) PT.msg = msg; msg = PT.msg;   // le message reste après l'envoi (l'écran est refait)
+  if (msg) PT.msg = msg; msg = PT.msg;
+  ptVisageCharger().catch(function () { });   // prépare la vérification du visage pendant que l'employé choisit son nom   // le message reste après l'envoi (l'écran est refait)
   ptMiens().catch(function () { return []; }).then(function (l) {
     var i = ptInfo() || {}, q = ptQui(l), emps = i.employes || [], noms = (CFG.get('ptNoms', []) || []);
     // m1.65 : les noms écrits sur ce téléphone restent dans la liste (sauf ceux que le bureau a déjà mis aux RH)
@@ -117,7 +122,6 @@ function ecranPointage(msg, err) {
       var st = r.statut === 'attente' ? '⏳' : r.statut === 'à confirmer' ? '<span style="color:var(--warn)">à confirmer</span>' : r.statut === 'refusé' ? '<span style="color:var(--bad)">refusé</span>' : '<span style="color:var(--ok)">✓</span>';
       return '<tr><td>' + esc(r.heure) + '</td><td>' + (r.sens === 'entree' ? '🟢 arrivée' : '🔴 départ') + '</td><td>' + esc(r.employe) + '</td><td class="n">' + st + '</td></tr>';
     }).join('') + '</table><p class="mut">✓ reçu par le bureau · ⏳ sur le téléphone, en attente de signal · à confirmer : la direction doit regarder la raison</p>';
-    h += '<input type="file" id="ptInput" accept="image/*" capture="user" class="hidden" onchange="ptFichier(this)">';
     view(h, '<button class="sec" onclick="ptRetour()">← Retour</button><button class="sec" onclick="ptEnvoyer().then(function(){fond(\'pointage\',ecranPointage)})">🔄 Envoyer</button>', 'pointage');
   });
 }
@@ -159,7 +163,27 @@ function ptImage(url) {
     var k = Math.min(1, 900 / Math.max(img.width, img.height));
     var cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
     var c = cv.getContext('2d'); c.drawImage(img, 0, 0, cv.width, cv.height); try { URL.revokeObjectURL(url); } catch (e) { }
-    var fs = phTaille(cv), fs2 = Math.round(fs * 0.7), l2 = a.employe + ' · ' + (a.sens === 'entree' ? 'ARRIVÉE' : 'DÉPART') + (a.oubli ? ' (oubli)' : '');
+    view('<h1>🕘 Pointage</h1><div class="note">🙂 Vérification du visage…</div>', '', 'ptAttente');
+    ptVisage(cv).then(function (v) { if (PT.att === a) ptApresVisage(a, cv, c, ms, jh, v); });
+  };
+  img.onerror = function () { try { URL.revokeObjectURL(url); } catch (e) { } alerte('Photo illisible. Reprenez-la.'); };
+  img.src = url;
+}
+/* m1.66 : le selfie doit montrer un visage. Sans visage : on redemande ; après 2 essais, l'employé peut continuer avec une raison
+   (la direction confirmera). Si la vérification n'a pas pu se faire (téléphone trop ancien…), on n'empêche jamais le pointage. */
+function ptApresVisage(a, cv, c, ms, jh, v) {
+  if (v === 'non') {
+    a.essaisVisage = (a.essaisVisage || 0) + 1;
+    if (!a.forcerVisage) {
+      view('<h1>🕘 Pointage</h1><img class="prev" src="' + cv.toDataURL('image/jpeg', 0.5) + '"><div class="err">Aucun visage n\'est visible sur ce selfie. Reprenez-le en tenant le téléphone devant votre visage, avec assez de lumière.</div>',
+        '<button class="sec" onclick="PT.att=null;ecranPointage()">Annuler</button>' + (a.essaisVisage >= 2 ? '<button class="sec" onclick="ptForcerVisage()">Continuer quand même</button>' : '') +
+        '<button onclick="ptSelfie(ptImage)">📷 Reprendre</button>', 'ptVisage');
+      PT.cv = { cv: cv, c: c, ms: ms, jh: jh };
+      return;
+    }
+  }
+  a.visage = v;
+  var fs = phTaille(cv), fs2 = Math.round(fs * 0.7), l2 = a.employe + ' · ' + (a.sens === 'entree' ? 'ARRIVÉE' : 'DÉPART') + (a.oubli ? ' (oubli)' : '');
     c.font = 'bold ' + fs + 'px sans-serif'; var w1 = c.measureText(jh.txt).width;
     c.font = 'bold ' + fs2 + 'px sans-serif'; var w2 = c.measureText(l2).width, ht = fs * 1.25 + fs2 * 1.7;
     c.fillStyle = 'rgba(0,0,0,.5)'; c.fillRect(0, cv.height - ht, Math.min(cv.width, Math.max(w1, w2) + fs), ht);
@@ -168,21 +192,37 @@ function ptImage(url) {
     a.photo = cv.toDataURL('image/jpeg', 0.6); a.pris_ms = ms; a.date = jh.date; a.heure = jh.txt.slice(-5);
     if (a.gpsFini) ptSuite();
     else view('<h1>🕘 Pointage</h1><img class="prev" src="' + a.photo + '"><div class="note">📍 Recherche de la position du téléphone… (20 secondes au plus)</div>', '<button class="sec" onclick="ptSansAttendre()">Continuer sans attendre</button>', 'ptAttente');
-  };
-  img.onerror = function () { try { URL.revokeObjectURL(url); } catch (e) { } alerte('Photo illisible. Reprenez-la.'); };
-  img.src = url;
+}
+function ptForcerVisage() { var a = PT.att, x = PT.cv; if (!a || !x) return ecranPointage(); a.forcerVisage = true; ptApresVisage(a, x.cv, x.c, x.ms, x.jh, 'non'); }
+var PTV = { charge: null };
+function ptVisageCharger() {
+  if (PTV.charge) return PTV.charge;
+  PTV.charge = new Promise(function (res, rej) {
+    if (window.faceapi) return res();
+    var s = document.createElement('script'); s.src = 'lib/visage/face-api.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s);
+  }).then(function () { return window.faceapi.nets.tinyFaceDetector.isLoaded ? null : window.faceapi.nets.tinyFaceDetector.loadFromUri('lib/visage'); })
+    .catch(function (e) { PTV.charge = null; throw e; });
+  return PTV.charge;
+}
+function ptVisage(cv) {   // 'oui' | 'non' | '?' (pas pu vérifier : on laisse passer)
+  var delai = new Promise(function (res) { setTimeout(function () { res('?'); }, 10000); });
+  var essai = ptVisageCharger().then(function () {
+    return window.faceapi.detectSingleFace(cv, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.4 }));
+  }).then(function (d) { return d ? 'oui' : 'non'; }, function () { return '?'; });
+  return Promise.race([essai, delai]);
 }
 function ptSansAttendre() { var a = PT.att; if (!a) return ecranPointage(); a.gpsFini = true; ptSuite(); }
 function ptSuite() {
   var a = PT.att; if (!a || !a.photo) return ecranPointage();
   var cl = ptClasse(a.gps); a.classe = cl;
   if (a.oubli && a.motif) return ptGarder();   // la raison de l'oubli est déjà écrite
-  if (cl.gps === 'hors' || cl.gps === 'absent') return ptEcranRaison();
+  if (cl.gps === 'hors' || cl.gps === 'absent' || a.visage === 'non') return ptEcranRaison();
   ptGarder();
 }
 function ptEcranRaison() {
   var a = PT.att, cl = a.classe || {};
   var pourquoi = a.oubli ? 'Pointage oublié : la direction doit le confirmer.'
+    : a.visage === 'non' && cl.gps !== 'hors' && cl.gps !== 'absent' ? 'Aucun visage n\'a été détecté sur le selfie : la direction doit confirmer ce pointage.'
     : cl.gps === 'hors' ? 'Le téléphone semble être à ' + cl.distance + ' m de la station (plus de ' + ((ptInfo() || {}).rayon || 100) + ' m).'
     : 'Le téléphone n\'a pas donné sa position (GPS éteint ou pas de signal GPS).';
   view('<h1>🕘 Pointage — ' + (a.sens === 'entree' ? 'arrivée' : 'départ') + '</h1><img class="prev" src="' + a.photo + '"><div class="wait">' + esc(pourquoi) + '</div>' +
@@ -229,7 +269,7 @@ function ptGarder() {
   var r = { cid: 'T' + a.pris_ms.toString(36) + Math.random().toString(36).slice(2, 8), genre: 'pointage', type: 'POINTAGE', station: ptLieu(), pris_ms: a.pris_ms,
     date: a.oubli ? a.heure_declaree.slice(0, 10) : a.date, heure: a.oubli ? a.heure_declaree.slice(11, 16) : a.heure, statut: 'attente',
     employe_id: a.employe_id, employe: a.employe, sens: a.sens, oubli: a.oubli, heure_declaree: a.heure_declaree || '', motif: a.motif || '',
-    lat: a.gps ? a.gps.lat : '', lon: a.gps ? a.gps.lon : '', precision: a.gps ? a.gps.acc : '', photo: a.photo };
+    visage: a.visage || '?', lat: a.gps ? a.gps.lat : '', lon: a.gps ? a.gps.lon : '', precision: a.gps ? a.gps.acc : '', photo: a.photo };
   var cl = a.classe || {};
   ptx('readwrite', function (s) { s.put(r); }).then(function () {
     PT.att = null; PT.oubli = false; PT.sel = ''; PT.autre = false;   // le suivant choisit son propre nom
@@ -314,10 +354,11 @@ function ptbCarte(r, i, dir) {
     '<div class="mut">' + esc(r.lieu_nom) + ' · ' + esc(r.gps_lib) + (r.distance !== '' ? ' (' + esc(r.distance) + ' m)' : '') + (r.precision ? ' · précision ' + esc(r.precision) + ' m' : '') +
     (r.lat ? ' · <a href="https://maps.google.com/?q=' + esc(r.lat) + ',' + esc(r.lon) + '" target="_blank">carte</a>' : '') + '</div>' +
     (r.oubli ? '<div class="mut">Pointage oublié, fait le ' + esc(r.pris_le) + '</div>' : '') +
+    (r.visage === 'non' ? '<div style="color:var(--warn)">⚠️ Aucun visage détecté sur le selfie</div>' : '') +
     (r.motif ? '<div>Raison : <b>' + esc(r.motif) + '</b></div>' : '') + (r.note ? '<div class="mut">' + esc(r.note) + '</div>' : '') +
     (r.decide_par ? '<div class="mut">' + esc(r.statut) + ' par ' + esc(r.decide_par) + ' le ' + esc(r.decide_le) + (r.decision_note ? ' : ' + esc(r.decision_note) : '') + '</div>' : '') + '</div>' +
     '<div style="text-align:right"><b style="color:' + col + '">' + esc(r.statut) + '</b></div></div>' +
-    '<button class="sec" style="padding:6px 10px;margin-top:6px" onclick="ptbPhoto(\'' + esc(r.photo) + '\',' + i + ')">Voir le selfie</button>' +
+    '<button class="sec" style="padding:6px 10px;margin-top:6px" onclick="ptbPhoto(\'' + esc(r.cid) + '\',' + i + ',' + (dir && r.employe_id ? 1 : 0) + ')">Voir le selfie</button>' +
     (dir && r.statut === 'à confirmer' ? ' <button style="padding:6px 10px;margin-top:6px" onclick="ptbDecider(\'' + esc(r.cid) + '\',\'confirmé\')">✓ Confirmer</button> <button class="sec" style="padding:6px 10px;margin-top:6px" onclick="ptbDecider(\'' + esc(r.cid) + '\',\'refusé\')">✗ Refuser</button>' : '') +
     '<div id="ptbv' + i + '"></div></div>';
 }
@@ -327,11 +368,26 @@ function ptbRh(k) {   // m1.65 : un nom écrit à la main devient une fiche RH, 
   charge();
   call('pointageRh', { employe: j.employe, affectation: j.lieu, du: PTB.du, au: PTB.au, lieu_filtre: PTB.lieu }).then(function (d) { PTB.d = d; ptbRendre(d.rh_msg || 'Ajouté aux RH.'); }).catch(errTab);
 }
-function ptbPhoto(id, i) {
+function ptbPhoto(cid, i, peutRef) {   // m1.66 : selfie, photo de référence et 3 selfies précédents, côte à côte
   var c = $('ptbv' + i); if (!c) return;
   if (c.innerHTML) { c.innerHTML = ''; return; }
-  c.innerHTML = '<p class="mut">Chargement du selfie…</p>';
-  call('pointagePhoto', { id: id }).then(function (d) { c.innerHTML = '<img class="photo" src="' + d.photo + '" alt="">'; }, function (e) { c.innerHTML = '<div class="err">' + esc(e.reseau ? 'Pas de connexion.' : e.erreur) + '</div>'; });
+  c.innerHTML = '<p class="mut">Chargement des photos…</p>';
+  var case_ = function (src, titre) { return '<div style="flex:1 1 30%;min-width:96px"><div class="mut" style="font-size:12px">' + titre + '</div>' + (src ? '<img class="photo" style="width:100%" src="' + src + '" alt="">' : '<div class="note" style="font-size:12px">—</div>') + '</div>'; };
+  call('pointagePhoto', { cid: cid }).then(function (d) {
+    var h = '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' + case_(d.photo, 'Ce pointage') +
+      case_(d.reference && d.reference.photo, d.reference ? 'Référence' + (d.reference.meme ? ' (ce selfie)' : '') : 'Pas de photo de référence') + '</div>';
+    if (d.precedents.length) h += '<div class="mut" style="margin-top:6px;font-size:12px">Selfies précédents</div><div style="display:flex;gap:6px;flex-wrap:wrap">' +
+      d.precedents.map(function (x) { return case_(x.photo, dfr(x.date).slice(0, 5) + ' ' + esc(x.heure)); }).join('') + '</div>';
+    if (peutRef && !(d.reference && d.reference.meme)) h += '<button class="sec" style="padding:6px 10px;margin-top:6px" onclick="ptbReference(\'' + esc(cid) + '\',' + i + ')">⭐ Utiliser ce selfie comme photo de référence</button>';
+    c.innerHTML = h;
+  }, function (e) { c.innerHTML = '<div class="err">' + esc(e.reseau ? 'Pas de connexion.' : e.erreur) + '</div>'; });
+}
+function ptbReference(cid, i) {
+  if (!confirm('Ce selfie devient la photo de référence de cet employé. On le comparera à ses prochains pointages. Continuer ?')) return;
+  call('pointageReference', { cid: cid }).then(function (d) {
+    var c = $('ptbv' + i); if (c) c.innerHTML = '';
+    ptbPhoto(cid, i, 1); toast('Photo de référence enregistrée pour ' + d.employe + '.');
+  }, function (e) { alerte(e.reseau ? 'Pas de connexion.' : e.erreur); });
 }
 function ptbDecider(cid, dec) {
   var note = '';

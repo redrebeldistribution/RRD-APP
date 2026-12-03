@@ -13,7 +13,7 @@
  */
 var PT_ONGLET = 'Pointage';
 var PT_ENTETES = ['cid', 'date', 'heure', 'pris_le', 'recu_le', 'lieu', 'employe_id', 'employe', 'sens', 'oubli', 'heure_declaree', 'lat', 'lon', 'precision_m',
-  'distance_m', 'gps', 'motif', 'statut', 'decide_par', 'decide_le', 'decision_note', 'fichier_id', 'appareil', 'note'];
+  'distance_m', 'gps', 'motif', 'statut', 'decide_par', 'decide_le', 'decision_note', 'fichier_id', 'appareil', 'note', 'visage'];   // visage : m1.66
 var PT_LIEUX = 'Pointage – lieux';
 var PT_LIEUX_ENTETES = ['lieu', 'lat', 'lon', 'regle_par', 'regle_le', 'source'];
 var PT_RAYON = 100;            // mètres (propriétaire, 02/12/2026)
@@ -26,6 +26,8 @@ function ptFeuille_() {
     sh = ss_().insertSheet(PT_ONGLET);
     sh.getRange(1, 1, sh.getMaxRows(), PT_ENTETES.length).setNumberFormat('@');
     sh.appendRow(PT_ENTETES); sh.setFrozenRows(1);
+  } else if (sh.getLastColumn() < PT_ENTETES.length) {   // m1.66 : colonnes ajoutées après coup (visage)
+    sh.getRange(1, sh.getLastColumn() + 1, 1, PT_ENTETES.length - sh.getLastColumn()).setValues([PT_ENTETES.slice(sh.getLastColumn())]);
   }
   return sh;
 }
@@ -121,7 +123,11 @@ function pointer_(app, p) {
   if (lat === '' || lon === '') { lat = ''; lon = ''; }
   var g = ptGps_(L.code, lat, lon, prec, ptLieux_());
   var motif = String(p.motif || '').replace(/\s+/g, ' ').trim().slice(0, 300);
-  var aConfirmer = oubli || g.gps === 'hors' || g.gps === 'absent';
+  // m1.66 (propriétaire 02/12/2026) : le téléphone vérifie qu'il y a un visage sur le selfie (oui / non / ? = pas pu vérifier).
+  // « non » : l'employé a insisté après deux essais sans visage → la direction doit confirmer.
+  var visage = { oui: 'oui', non: 'non' }[String(p.visage || '')] || '?';
+  if (visage === 'non') notes.push('Aucun visage détecté sur le selfie');
+  var aConfirmer = oubli || g.gps === 'hors' || g.gps === 'absent' || visage === 'non';
   if (aConfirmer && motif.length < 3) notes.push('Raison manquante');
   if (!emp) notes.push('Nom hors fiche RH');
   var quand = oubli ? Utilities.parseDate(declaree + ':00', TZ, 'yyyy-MM-dd HH:mm:ss') : pris;
@@ -138,7 +144,7 @@ function pointer_(app, p) {
     f.setDescription('Pointage (application RRD) — ' + L.nom + ' — ' + nom + ' — ' + sens + ' — ' + cid);
     var statut = aConfirmer ? 'à confirmer' : 'ok';
     sh.appendRow([cid, date, heure, Utilities.formatDate(pris, TZ, 'yyyy-MM-dd HH:mm:ss'), Utilities.formatDate(recu, TZ, 'yyyy-MM-dd HH:mm:ss'), L.code,
-      emp ? emp.id : '', nom, sens, oubli ? 'oui' : '', declaree, String(lat), String(lon), String(prec), String(g.distance), g.gps, motif, statut, '', '', '', f.getId(), app.id, notes.join(' ; ')]);
+      emp ? emp.id : '', nom, sens, oubli ? 'oui' : '', declaree, String(lat), String(lon), String(prec), String(g.distance), g.gps, motif, statut, '', '', '', f.getId(), app.id, notes.join(' ; '), visage]);
     return { recu: true, cid: cid, statut: statut, gps: g.gps, distance: g.distance, heure: heure, date: date };
   } finally { lock.releaseLock(); }
 }
@@ -171,6 +177,7 @@ function pointageBureau_(p) {
     if (r.gps === 'absent') j.alertes.push('sans GPS');
     if (r.gps === 'imprecis') j.alertes.push('position imprécise');
     if (r.oubli === 'oui') j.alertes.push('pointage oublié');
+    if (r.visage === 'non') j.alertes.push('pas de visage');
     if (r.statut === 'à confirmer') j.alertes.push('à confirmer');
   });
   var fiche = Object.keys(jours).map(function (k) {
@@ -185,7 +192,7 @@ function pointageBureau_(p) {
   var vue = function (r) {
     return { cid: r.cid, date: r.date, heure: r.heure, pris_le: r.pris_le, lieu: r.lieu, lieu_nom: noms[r.lieu] || r.lieu, employe: r.employe, employe_id: r.employe_id, sens: r.sens, oubli: r.oubli === 'oui',
       heure_declaree: r.heure_declaree, distance: r.distance_m, precision: r.precision_m, lat: r.lat, lon: r.lon, gps: r.gps, gps_lib: PT_GPS_LIB[r.gps] || r.gps, motif: r.motif, statut: r.statut,
-      decide_par: r.decide_par, decide_le: r.decide_le, decision_note: r.decision_note, photo: r.fichier_id, note: r.note };
+      decide_par: r.decide_par, decide_le: r.decide_le, decision_note: r.decision_note, photo: r.fichier_id, note: r.note, visage: r.visage };
   };
   // Stations sans position enregistrée : proposition = le pointage le plus précis fait à cette station (moins de 40 m de précision)
   var sansPos = stations_().filter(function (s) { return estVrai_(s.actif) && !lieux[String(s.code)]; }).map(function (s) {
@@ -238,11 +245,53 @@ function pointageLieu_(ctx, p) {
   return pointageBureau_({ du: p.du, au: p.au, lieu: p.lieu_filtre || '' });
 }
 /** Selfie d'un pointage (direction et comptabilité). */
+/* m1.66 (propriétaire 02/12/2026) : photo de référence de chaque employé (choisie par la direction parmi ses selfies),
+ * pour comparer d'un coup d'œil : le selfie du pointage, la référence et ses derniers selfies. */
+var PT_REFS = 'Pointage – références';
+var PT_REFS_ENTETES = ['employe_id', 'employe', 'cid', 'fichier_id', 'regle_par', 'regle_le'];
+function ptRefsFeuille_() {
+  var sh = ss_().getSheetByName(PT_REFS);
+  if (!sh) { sh = ss_().insertSheet(PT_REFS); sh.getRange(1, 1, sh.getMaxRows(), PT_REFS_ENTETES.length).setNumberFormat('@'); sh.appendRow(PT_REFS_ENTETES); sh.setFrozenRows(1); }
+  return sh;
+}
+function ptRefs_() {
+  var o = {};
+  camLignes_(ptRefsFeuille_(), PT_REFS_ENTETES.length).forEach(function (r, i) { if (r[0] && r[3]) o[String(r[0])] = { ligne: i + 2, cid: String(r[2]), fichier_id: String(r[3]), regle_par: String(r[4]), regle_le: r[5] instanceof Date ? phTexte_(r[5]) : String(r[5]) }; });
+  return o;
+}
+function ptImage_(id) {
+  try { return 'data:image/jpeg;base64,' + Utilities.base64Encode(DriveApp.getFileById(id).getBlob().getBytes()); } catch (e) { return ''; }
+}
+/** Selfie d'un pointage (direction et comptabilité), avec la photo de référence et les 3 selfies précédents du même employé. */
 function pointagePhoto_(p) {
-  var id = String(p.id || '');
-  if (!id || !ptLire_(20000).some(function (r) { return r.fichier_id === id; })) throw new UserError('Photo introuvable.');
-  var f = DriveApp.getFileById(id);
-  return { nom: f.getName(), photo: 'data:image/jpeg;base64,' + Utilities.base64Encode(f.getBlob().getBytes()) };
+  var tous = ptLire_(20000), r = null, id = String(p.id || ''), cid = String(p.cid || '');
+  for (var i = tous.length - 1; i >= 0; i--) if ((cid && tous[i].cid === cid) || (!cid && id && tous[i].fichier_id === id)) { r = tous[i]; break; }
+  if (!r || !r.fichier_id) throw new UserError('Photo introuvable.');
+  var rep = { nom: r.employe, photo: ptImage_(r.fichier_id), reference: null, precedents: [] };
+  if (!rep.photo) throw new UserError('Photo introuvable dans Drive.');
+  if (p.seul) return rep;
+  var cle = r.employe_id || r.employe.toLowerCase(), memes = function (x) { return (x.employe_id || x.employe.toLowerCase()) === cle; };
+  if (r.employe_id) {
+    var ref = ptRefs_()[r.employe_id];
+    if (ref) rep.reference = { photo: ptImage_(ref.fichier_id), regle_par: ref.regle_par, regle_le: ref.regle_le, meme: ref.cid === r.cid };
+  }
+  tous.filter(function (x) { return memes(x) && x.cid !== r.cid && x.fichier_id && x.statut !== 'refusé' && x.pris_le < r.pris_le; }).slice(-3).reverse().forEach(function (x) {
+    var ph = ptImage_(x.fichier_id); if (ph) rep.precedents.push({ photo: ph, date: x.date, heure: x.heure, lieu: x.lieu });
+  });
+  return rep;
+}
+/** Direction : ce selfie devient la photo de référence de l'employé (fiche RH obligatoire). */
+function pointageReference_(ctx, p) {
+  var r = ptLire_(20000).filter(function (x) { return x.cid === String(p.cid || ''); })[0];
+  if (!r) throw new UserError('Pointage introuvable.');
+  if (!r.employe_id) throw new UserError('Ajoutez d\'abord cette personne aux RH (bouton ➕ RH sur la fiche de présence).');
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var sh = ptRefsFeuille_(), ex = ptRefs_()[r.employe_id], v = [[r.employe_id, r.employe, r.cid, r.fichier_id, ctx.nom, maintenant_()]];
+    if (ex) sh.getRange(ex.ligne, 1, 1, PT_REFS_ENTETES.length).setValues(v); else sh.appendRow(v[0]);
+    journal_(ctx, 'pointage-reference', r.employe_id + ' ' + r.employe + ' ← ' + r.cid);
+  } finally { lock.releaseLock(); }
+  return { ok: true, employe: r.employe };
 }
 /** m1.65 (propriétaire 02/12/2026) : direction — un nom écrit à la main au pointage (« hors RH ») devient une fiche RH en un geste,
  *  et ses pointages déjà faits sont rattachés à cette fiche. Si une fiche porte déjà ce nom, on la rattache sans en créer une autre. */
