@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.68';
+var MOBILE_VERSION = 'm1.69';
 /* m1.67 (propriétaire 02/12/2026) : pointage — comparaison automatique du selfie avec la photo de référence (Amazon Rekognition) quand les clés AWS sont dans les propriétés du script ; sous 90 % → à confirmer. */
 /* m1.66 (propriétaire 02/12/2026) : pointage — contrôle « visage présent » fait sur le téléphone (colonne visage) ; photo de référence par employé et comparaison côte à côte au bureau. */
 /* m1.65 (propriétaire 02/12/2026) : pointage — un nom « hors RH » devient une fiche RH en un geste depuis l'onglet Pointage (pointageRh_). */
@@ -162,6 +162,7 @@ function apiMobile_(action, b) {
       case 'magasin': return ok_(magasin_(app, payload));          // m1.50 : téléphone du magasin
       case 'equipement': return ok_(equipement_(app, payload));    // m1.50 : station ou camion (essai : TST et camion test)
       case 'pointer': return ok_(pointer_(app, payload));          // m1.64 : pointage des employés (station ou camion)
+      case 'pointageStatuts': return ok_(ptInit_(app));                // m1.69 : décisions du bureau (refus) pour le téléphone
       case 'dir': return ok_(direction_(app, String(b.sous_action || ''), payload));
       default: throw new UserError('Action inconnue.');
     }

@@ -98,7 +98,11 @@ function ptInit_(app) {
   var lieux = ptLieux_(), auj = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
   var duJour = ptLire_(3000).filter(function (r) { return r.lieu === L.code && r.date === auj && r.statut !== 'refusé' && !tstAvant_(L.code, r.recu_le); })
     .map(function (r) { return { cid: r.cid, employe_id: r.employe_id, employe: r.employe, sens: r.sens, heure: r.heure, statut: r.statut }; });
-  return { lieu: L.code, position: lieux[L.code] ? { lat: lieux[L.code].lat, lon: lieux[L.code].lon } : null, rayon: PT_RAYON, employes: ptEmployes_(L.code), aujourdhui: duJour, date: auj };
+  // m1.69 (propriétaire, 02/12/2026) : le téléphone apprend les décisions du bureau (3 derniers jours) pour montrer un refus à l'employé
+  var lim = Utilities.formatDate(new Date(Date.now() - 3 * 864e5), TZ, 'yyyy-MM-dd');
+  var decisions = ptLire_(3000).filter(function (r) { return r.lieu === L.code && r.date >= lim && (r.statut === 'refusé' || r.statut === 'confirmé'); })
+    .map(function (r) { return { cid: r.cid, statut: r.statut, note: r.decision_note, par: r.decide_par, le: r.decide_le, employe: r.employe, sens: r.sens, date: r.date, heure: r.heure }; });
+  return { lieu: L.code, position: lieux[L.code] ? { lat: lieux[L.code].lat, lon: lieux[L.code].lon } : null, rayon: PT_RAYON, employes: ptEmployes_(L.code), aujourdhui: duJour, date: auj, decisions: decisions };
 }
 
 /** Un pointage envoyé par un téléphone (le même cid deux fois n'est gardé qu'une fois). */
