@@ -11,6 +11,23 @@ function ptInfo() {
   var i = ptCamion() ? (CM.d || CFG.get('camInit', null)) : (S.init || CFG.get('init', null));
   return (i && i.pt) || null;
 }
+/* m1.69 (propriétaire, 02/12/2026) : un pointage refusé par le bureau est montré sur le téléphone, avec la raison, jusqu'à « J'ai compris ». */
+function ptDecisions() { var o = {}; ((ptInfo() || {}).decisions || []).forEach(function (d) { o[d.cid] = d; }); return o; }
+function ptRefusAVoir() { var vus = CFG.get('ptRefusVus', {}) || {}; return ((ptInfo() || {}).decisions || []).filter(function (d) { return d.statut === 'refusé' && !vus[d.cid]; }); }
+function ptRefusVu(cid) {
+  var vus = CFG.get('ptRefusVus', {}) || {}, lim = Date.now() - 10 * 864e5; vus[cid] = Date.now();
+  Object.keys(vus).forEach(function (k) { if (vus[k] < lim) delete vus[k]; }); CFG.set('ptRefusVus', vus); ecranPointage();
+}
+function ptStatuts(force) {   // décisions du bureau : au plus toutes les 2 minutes (ou tout de suite à l'ouverture de l'écran)
+  if (!ptPossible() || PT.stEnCours || (!force && Date.now() - (PT.stLe || 0) < 120000)) return Promise.resolve(false);
+  PT.stEnCours = true;
+  return api('pointageStatuts').then(function (pt) {
+    PT.stLe = Date.now(); if (!pt) return false;
+    if (ptCamion()) { if (CM.d) CM.d.pt = pt; var ci = CFG.get('camInit', null); if (ci) { ci.pt = pt; CFG.set('camInit', ci); } }
+    else { if (S.init) S.init.pt = pt; var ini = CFG.get('init', null); if (ini) { ini.pt = pt; CFG.set('init', ini); } }
+    return true;
+  }, function () { PT.stLe = Date.now(); return false; }).then(function (ch) { PT.stEnCours = false; return ch; });
+}
 function ptLieu() { var i = ptInfo(); return (i && i.lieu) || (ptCamion() ? cmCode() : stationCode()) || ''; }
 function ptPossible() { var r = CFG.get('role', ''); return !!CFG.get('jeton', '') && (!r || r === 'camion') && !!ptLieu(); }
 function ptMiens() { var c = ptLieu(); return phTous().then(function (l) { PT.local = l.filter(function (r) { return r.genre === 'pointage' && r.station === c; }); return PT.local; }); }
@@ -71,11 +88,12 @@ function ptFichier(input) { var f = input.files && input.files[0]; if (f) ptImag
 
 /* ---------- Accueil ---------- */
 function ptQui(l) {   // employés au travail maintenant : dernier pointage du jour = arrivée
-  var i = ptInfo() || {}, auj = phJourHeure(Date.now()).date, vu = {}, tout = [];
+  var i = ptInfo() || {}, auj = phJourHeure(Date.now()).date, vu = {}, tout = [], dec = ptDecisions();
   ((i.date === auj && i.aujourdhui) || []).forEach(function (r) { vu[r.cid] = 1; tout.push(r); });
   (l || []).forEach(function (r) { if (!vu[r.cid] && r.date === auj && r.statut !== 'rejete') tout.push({ cid: r.cid, employe_id: r.employe_id, employe: r.employe, sens: r.sens, heure: r.heure, statut: r.statut === 'attente' ? 'attente' : r.srv || 'ok' }); });
+  tout = tout.map(function (r) { var d = dec[r.cid]; return d ? Object.assign({}, r, { statut: d.statut, note: d.note }) : r; });   // m1.69 : décision du bureau
   tout.sort(function (a, b) { return a.heure < b.heure ? -1 : 1; });
-  var der = {}; tout.forEach(function (r) { der[r.employe_id || String(r.employe).toLowerCase()] = r; });
+  var der = {}; tout.forEach(function (r) { if (r.statut !== 'refusé') der[r.employe_id || String(r.employe).toLowerCase()] = r; });
   return { tout: tout, presents: Object.keys(der).map(function (k) { return der[k]; }).filter(function (r) { return r.sens === 'entree'; }), dernier: der };
 }
 function ptAccueilHtml() {
@@ -91,6 +109,7 @@ function ptRetour() { PT.msg = ''; PT.att = null; PT.oubli = false; if (ptCamion
 function ecranPointage(msg, err) {
   if (!ptPossible()) return;
   if (msg) PT.msg = msg; msg = PT.msg;
+  if (Date.now() - (PT.stLe || 0) > 20000) ptStatuts(true).then(function (ch) { if (ch) fond('pointage', ecranPointage); });   // m1.69 : décisions du bureau à l'ouverture
   ptVisageCharger().catch(function () { });   // prépare la vérification du visage pendant que l'employé choisit son nom   // le message reste après l'envoi (l'écran est refait)
   ptMiens().catch(function () { return []; }).then(function (l) {
     var i = ptInfo() || {}, q = ptQui(l), emps = i.employes || [], noms = (CFG.get('ptNoms', []) || []);
@@ -104,6 +123,10 @@ function ecranPointage(msg, err) {
     if (att) h += '<div class="wait">⏳ ' + att + ' pointage(s) en attente d\'envoi. Ils partiront tout seuls dès qu\'il y aura du signal.</div>';
     l.filter(function (r) { return r.statut === 'rejete' && !r.vu; }).forEach(function (r) {
       h += '<div class="err">❌ Pointage de ' + esc(r.employe) + ' (' + esc(r.heure) + ') refusé par le bureau :\n' + esc(r.erreur || '') + '\n<button class="sec" style="margin-top:8px" onclick="ptVu(\'' + esc(r.cid) + '\')">J\'ai compris</button></div>';
+    });
+    ptRefusAVoir().forEach(function (d) {   // m1.69
+      h += '<div class="err">❌ ' + (d.sens === 'entree' ? 'Arrivée' : 'Départ') + ' de ' + esc(d.employe) + ' (' + esc(dfr(d.date).slice(0, 5)) + ' à ' + esc(d.heure) + ') refusé par le bureau' + (d.par ? ' (' + esc(d.par) + ')' : '') + ' :\n' + esc(d.note || '') +
+        '\nCe pointage ne compte pas dans les heures. Voyez la direction si c\'est une erreur.\n<button class="sec" style="margin-top:8px" onclick="ptRefusVu(\'' + esc(d.cid) + '\')">J\'ai compris</button></div>';
     });
     if (!i.employes) h += '<div class="note">Liste des employés pas encore reçue (il faut du signal une première fois). Vous pouvez écrire votre nom.</div>';
     h += '<label for="ptEmp">Votre nom</label><select id="ptEmp" onchange="ptNomChange()"><option value="">— choisissez votre nom —</option>' +
@@ -119,9 +142,9 @@ function ecranPointage(msg, err) {
       'Vous avez oublié de pointer ? <a href="#" onclick="ptOubli();return false">Rattraper un pointage oublié</a>.</p>';
     h += '<h2>Au travail maintenant</h2>' + (q.presents.length ? '<div class="note">' + q.presents.map(function (r) { return '🟢 ' + esc(r.employe) + ' — depuis ' + esc(r.heure); }).join('<br>') + '</div>' : '<p class="mut">Personne.</p>');
     if (q.tout.length) h += '<h2>Aujourd\'hui</h2><table>' + q.tout.slice().reverse().map(function (r) {
-      var st = r.statut === 'attente' ? '⏳' : r.statut === 'à confirmer' ? '<span style="color:var(--warn)">à confirmer</span>' : r.statut === 'refusé' ? '<span style="color:var(--bad)">refusé</span>' : '<span style="color:var(--ok)">✓</span>';
+      var st = r.statut === 'attente' ? '⏳' : r.statut === 'à confirmer' ? '<span style="color:var(--warn)">à confirmer</span>' : r.statut === 'refusé' ? '<span style="color:var(--bad)">refusé</span>' + (r.note ? '<br><span class="mut">' + esc(r.note) + '</span>' : '') : '<span style="color:var(--ok)">✓</span>';
       return '<tr><td>' + esc(r.heure) + '</td><td>' + (r.sens === 'entree' ? '🟢 arrivée' : '🔴 départ') + '</td><td>' + esc(r.employe) + '</td><td class="n">' + st + '</td></tr>';
-    }).join('') + '</table><p class="mut">✓ reçu par le bureau · ⏳ sur le téléphone, en attente de signal · à confirmer : la direction doit regarder la raison</p>';
+    }).join('') + '</table><p class="mut">✓ reçu par le bureau · ⏳ sur le téléphone, en attente de signal · à confirmer : la direction doit regarder la raison · refusé : ne compte pas dans les heures</p>';
     view(h, '<button class="sec" onclick="ptRetour()">← Retour</button><button class="sec" onclick="ptEnvoyer().then(function(){fond(\'pointage\',ecranPointage)})">🔄 Envoyer</button>', 'pointage');
   });
 }
@@ -299,6 +322,7 @@ function ptEnvoyer() {
     return suivant();
   }).catch(function () { }).then(function () {
     PT.envoi = false; fondAligner();
+    ptStatuts(false).then(function (ch) { if (ch) fond('pointage', ecranPointage); });   // m1.69 : refus du bureau
     fond('pointage', ecranPointage);
     return ptMiens().then(function (l) {   // 3 jours d'historique sur le téléphone (les selfies sont au bureau)
       var lim = Date.now() - 3 * 864e5, vieux = l.filter(function (r) { return r.pris_ms < lim && r.statut !== 'attente'; });
