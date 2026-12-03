@@ -13,7 +13,7 @@
  */
 var PT_ONGLET = 'Pointage';
 var PT_ENTETES = ['cid', 'date', 'heure', 'pris_le', 'recu_le', 'lieu', 'employe_id', 'employe', 'sens', 'oubli', 'heure_declaree', 'lat', 'lon', 'precision_m',
-  'distance_m', 'gps', 'motif', 'statut', 'decide_par', 'decide_le', 'decision_note', 'fichier_id', 'appareil', 'note', 'visage'];   // visage : m1.66
+  'distance_m', 'gps', 'motif', 'statut', 'decide_par', 'decide_le', 'decision_note', 'fichier_id', 'appareil', 'note', 'visage', 'ressemblance'];   // ressemblance : m1.67   // visage : m1.66
 var PT_LIEUX = 'Pointage – lieux';
 var PT_LIEUX_ENTETES = ['lieu', 'lat', 'lon', 'regle_par', 'regle_le', 'source'];
 var PT_RAYON = 100;            // mètres (propriétaire, 02/12/2026)
@@ -127,7 +127,17 @@ function pointer_(app, p) {
   // « non » : l'employé a insisté après deux essais sans visage → la direction doit confirmer.
   var visage = { oui: 'oui', non: 'non' }[String(p.visage || '')] || '?';
   if (visage === 'non') notes.push('Aucun visage détecté sur le selfie');
-  var aConfirmer = oubli || g.gps === 'hors' || g.gps === 'absent' || visage === 'non';
+  // m1.67 (propriétaire 02/12/2026) : comparaison automatique avec la photo de référence (Amazon Rekognition), si les clés AWS
+  // sont dans les propriétés du script. Moins de PT_SEUIL_VISAGE % de ressemblance → « à confirmer ». Une panne ne bloque jamais le pointage.
+  var ress = '';
+  if (emp && visage !== 'non') {
+    var cmp = ptComparer_(emp.id, octets);
+    if (cmp !== null) {
+      ress = String(cmp);
+      if (cmp < PT_SEUIL_VISAGE) notes.push('Visage différent de la photo de référence (' + cmp + ' %)');
+    }
+  }
+  var aConfirmer = oubli || g.gps === 'hors' || g.gps === 'absent' || visage === 'non' || (ress !== '' && Number(ress) < PT_SEUIL_VISAGE);
   if (aConfirmer && motif.length < 3) notes.push('Raison manquante');
   if (!emp) notes.push('Nom hors fiche RH');
   var quand = oubli ? Utilities.parseDate(declaree + ':00', TZ, 'yyyy-MM-dd HH:mm:ss') : pris;
@@ -144,7 +154,7 @@ function pointer_(app, p) {
     f.setDescription('Pointage (application RRD) — ' + L.nom + ' — ' + nom + ' — ' + sens + ' — ' + cid);
     var statut = aConfirmer ? 'à confirmer' : 'ok';
     sh.appendRow([cid, date, heure, Utilities.formatDate(pris, TZ, 'yyyy-MM-dd HH:mm:ss'), Utilities.formatDate(recu, TZ, 'yyyy-MM-dd HH:mm:ss'), L.code,
-      emp ? emp.id : '', nom, sens, oubli ? 'oui' : '', declaree, String(lat), String(lon), String(prec), String(g.distance), g.gps, motif, statut, '', '', '', f.getId(), app.id, notes.join(' ; '), visage]);
+      emp ? emp.id : '', nom, sens, oubli ? 'oui' : '', declaree, String(lat), String(lon), String(prec), String(g.distance), g.gps, motif, statut, '', '', '', f.getId(), app.id, notes.join(' ; '), visage, ress]);
     return { recu: true, cid: cid, statut: statut, gps: g.gps, distance: g.distance, heure: heure, date: date };
   } finally { lock.releaseLock(); }
 }
@@ -178,6 +188,7 @@ function pointageBureau_(p) {
     if (r.gps === 'imprecis') j.alertes.push('position imprécise');
     if (r.oubli === 'oui') j.alertes.push('pointage oublié');
     if (r.visage === 'non') j.alertes.push('pas de visage');
+    if (r.ressemblance !== '' && Number(r.ressemblance) < PT_SEUIL_VISAGE) j.alertes.push('visage différent (' + r.ressemblance + ' %)');
     if (r.statut === 'à confirmer') j.alertes.push('à confirmer');
   });
   var fiche = Object.keys(jours).map(function (k) {
@@ -192,7 +203,7 @@ function pointageBureau_(p) {
   var vue = function (r) {
     return { cid: r.cid, date: r.date, heure: r.heure, pris_le: r.pris_le, lieu: r.lieu, lieu_nom: noms[r.lieu] || r.lieu, employe: r.employe, employe_id: r.employe_id, sens: r.sens, oubli: r.oubli === 'oui',
       heure_declaree: r.heure_declaree, distance: r.distance_m, precision: r.precision_m, lat: r.lat, lon: r.lon, gps: r.gps, gps_lib: PT_GPS_LIB[r.gps] || r.gps, motif: r.motif, statut: r.statut,
-      decide_par: r.decide_par, decide_le: r.decide_le, decision_note: r.decision_note, photo: r.fichier_id, note: r.note, visage: r.visage };
+      decide_par: r.decide_par, decide_le: r.decide_le, decision_note: r.decision_note, photo: r.fichier_id, note: r.note, visage: r.visage, ressemblance: r.ressemblance };
   };
   // Stations sans position enregistrée : proposition = le pointage le plus précis fait à cette station (moins de 40 m de précision)
   var sansPos = stations_().filter(function (s) { return estVrai_(s.actif) && !lieux[String(s.code)]; }).map(function (s) {
@@ -316,4 +327,53 @@ function pointageRh_(ctx, p) {
   var d = pointageBureau_({ du: p.du, au: p.au, lieu: p.lieu_filtre || '' });
   d.rh_msg = nom + (cree ? ' ajouté(e) aux RH (' + id + ')' : ' rattaché(e) à la fiche RH ' + id) + ' : ' + n + ' pointage(s) relié(s). Le nom sera dans la liste des téléphones à la prochaine synchronisation.';
   return d;
+}
+
+/* ---------- m1.67 : comparaison des visages avec Amazon Rekognition (CompareFaces) ----------
+ * Propriétés du script (Paramètres du projet › Propriétés du script), mises par le propriétaire :
+ *   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (utilisateur IAM « rrd-pointage », droit CompareFaces seulement), AWS_REGION (us-east-1 par défaut).
+ * Sans ces clés, rien ne change. Coût : 0,001 USD par comparaison. */
+var PT_SEUIL_VISAGE = 90;   // % de ressemblance en dessous duquel la direction doit regarder
+function ptAwsCles_() {
+  var p = PropertiesService.getScriptProperties(), k = p.getProperty('AWS_ACCESS_KEY_ID'), s = p.getProperty('AWS_SECRET_ACCESS_KEY');
+  return k && s ? { k: String(k).trim(), s: String(s).trim(), r: String(p.getProperty('AWS_REGION') || 'us-east-1').trim() } : null;
+}
+function ptHex_(b) { return b.map(function (x) { var v = (x < 0 ? x + 256 : x).toString(16); return v.length < 2 ? '0' + v : v; }).join(''); }
+function ptSha_(s) { return ptHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)); }
+function ptHmac_(cle, msg) { return Utilities.computeHmacSha256Signature(Utilities.newBlob(msg).getBytes(), typeof cle === 'string' ? Utilities.newBlob(cle).getBytes() : cle); }
+/** Appel signé (AWS Signature V4) à Rekognition. Renvoie l'objet JSON de la réponse, ou lève une erreur. */
+function ptAws_(cle, action, corps) {
+  var hote = 'rekognition.' + cle.r + '.amazonaws.com', amz = Utilities.formatDate(new Date(), 'UTC', "yyyyMMdd'T'HHmmss'Z'"), jour = amz.slice(0, 8);
+  var cible = 'RekognitionService.' + action, type = 'application/x-amz-json-1.1';
+  var entetes = 'content-type:' + type + '\nhost:' + hote + '\nx-amz-date:' + amz + '\nx-amz-target:' + cible + '\n', signes = 'content-type;host;x-amz-date;x-amz-target';
+  var requete = ['POST', '/', '', entetes, signes, ptSha_(corps)].join('\n');
+  var portee = jour + '/' + cle.r + '/rekognition/aws4_request';
+  var aSigner = ['AWS4-HMAC-SHA256', amz, portee, ptSha_(requete)].join('\n');
+  var k = ptHmac_('AWS4' + cle.s, jour); k = ptHmac_(k, cle.r); k = ptHmac_(k, 'rekognition'); k = ptHmac_(k, 'aws4_request');
+  var rep = UrlFetchApp.fetch('https://' + hote + '/', { method: 'post', contentType: type, payload: Utilities.newBlob(corps).getBytes(), muteHttpExceptions: true,
+    headers: { 'X-Amz-Date': amz, 'X-Amz-Target': cible, 'Authorization': 'AWS4-HMAC-SHA256 Credential=' + cle.k + '/' + portee + ', SignedHeaders=' + signes + ', Signature=' + ptHex_(ptHmac_(k, aSigner)) } });
+  var txt = rep.getContentText(), o = {};
+  try { o = JSON.parse(txt); } catch (e) { }
+  if (rep.getResponseCode() !== 200) { var err = new Error('AWS ' + rep.getResponseCode() + ' ' + (o.__type || '') + ' ' + (o.message || o.Message || txt.slice(0, 200))); err.type = String(o.__type || ''); throw err; }
+  return o;
+}
+/** % de ressemblance (0–100) entre la photo de référence de l'employé et ce selfie ; null si pas de clés, pas de référence ou erreur. */
+function ptComparer_(employeId, octets) {
+  var cle = ptAwsCles_(); if (!cle) return null;
+  var ref = ptRefs_()[employeId]; if (!ref) return null;
+  try {
+    var refOctets = DriveApp.getFileById(ref.fichier_id).getBlob().getBytes();
+    var o = ptAws_(cle, 'CompareFaces', JSON.stringify({ SourceImage: { Bytes: Utilities.base64Encode(refOctets) }, TargetImage: { Bytes: Utilities.base64Encode(octets) }, SimilarityThreshold: 0 }));
+    var best = 0; (o.FaceMatches || []).forEach(function (m) { if (m.Similarity > best) best = m.Similarity; });
+    return Math.round(best);
+  } catch (e) {
+    if (/InvalidParameter/.test(e.type || e.message)) return 0;   // aucun visage trouvé sur le selfie
+    console.error('ptComparer_ : ' + (e && e.message)); return null;
+  }
+}
+/** À lancer une fois depuis l'éditeur (▶ ptTesterAws) après avoir mis les clés : vérifie la connexion sans rien écrire. */
+function ptTesterAws() {
+  var cle = ptAwsCles_(); if (!cle) { Logger.log('❌ Clés AWS absentes des propriétés du script.'); return; }
+  try { ptAws_(cle, 'CompareFaces', JSON.stringify({ SourceImage: { Bytes: '' }, TargetImage: { Bytes: '' } })); Logger.log('Réponse inattendue.'); }
+  catch (e) { Logger.log(/InvalidParameter|InvalidImageFormat|Validation/.test(e.message) ? '✅ Connexion AWS OK (clés valides, droit CompareFaces) — ' + e.message.slice(0, 80) : '❌ ' + e.message); }
 }
