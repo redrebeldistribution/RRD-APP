@@ -14,7 +14,7 @@
  * Installation (une seule fois) : exécuter installerMobile(), puis Déployer › Gérer les déploiements › ✏️ › Nouvelle version.
  */
 
-var MOBILE_VERSION = 'm1.69';
+var MOBILE_VERSION = 'm1.70';
 /* m1.67 (propriétaire 02/12/2026) : pointage — comparaison automatique du selfie avec la photo de référence (Amazon Rekognition) quand les clés AWS sont dans les propriétés du script ; sous 90 % → à confirmer. */
 /* m1.66 (propriétaire 02/12/2026) : pointage — contrôle « visage présent » fait sur le téléphone (colonne visage) ; photo de référence par employé et comparaison côte à côte au bureau. */
 /* m1.65 (propriétaire 02/12/2026) : pointage — un nom « hors RH » devient une fiche RH en un geste depuis l'onglet Pointage (pointageRh_). */
@@ -143,7 +143,7 @@ function apiMobile_(action, b) {
     var app = appareil_(b.jeton);
     var payload = b.payload || {};
     switch (action) {
-      case 'init': var ini = initMobile_(app); ini.reseau = reseauPublic_(); ini.benef = reseau_().benef; try { var pti = ptInit_(app); if (pti) ini.pt = pti; } catch (ePt) { console.error(ePt && ePt.stack || ePt); } return ok_(ini);   // m1.64 : pointage   // m1.58
+      case 'init': var ini = initMobile_(app); ini.reseau = reseauPublic_(); ini.benef = reseau_().benef; try { ini.pause = pausePourTel_(); } catch (ePz) { console.error(ePz && ePz.stack || ePz); } try { var pti = ptInit_(app); if (pti) ini.pt = pti; } catch (ePt) { console.error(ePt && ePt.stack || ePt); } return ok_(ini);   // m1.64 : pointage   // m1.58
       case 'envoyer': return ok_(envoyerMobile_(app, payload));
       case 'photo': return ok_(photoHoraire_(app, payload));
       case 'photos': return ok_(photosStation_(app));
@@ -761,6 +761,7 @@ function direction_(app, sous, p) {
     case 'ventes': exiger_(ctx, ['management', 'accounting']); return ventesBureau_(p);
     case 'honneurRetirer': exiger_(ctx, ['management']); return honneurRetirer_(ctx, p);
     case 'alertes': exiger_(ctx, ['management', 'accounting']); return alertes_();
+    case 'pauseRegler': exiger_(ctx, ['management']); return pauseRegler_(ctx, p);   // m1.70 : pause (crise de sécurité)
     case 'depots': exiger_(ctx, ['management', 'accounting']); return depControle_(Math.min(60, Math.max(7, Number(p.jours) || 21)));
     case 'camTransfertConfirmer': exiger_(ctx, ['management']); return camTransfertConfirmer_(ctx, p);
     case 'livraisons': exiger_(ctx, ['management', 'accounting']); return livListe_();
@@ -2765,9 +2766,64 @@ function installerRappels147() {
   ScriptApp.newTrigger('rappelsAuto').timeBased().everyMinutes(15).create();
   return 'Déclencheur « rappelsAuto » installé (toutes les 15 minutes) : rappel de dépôt à 8 h 45, rappel des heures à 18 h 45, courriel P1 si un dépôt n\'est pas confirmé.';
 }
+/* ---------------- m1.70 : PAUSE (crise de sécurité, propriétaire 05/12/2026) ----------------
+ * « Arrêter tous les rappels et le suivi inutile jusqu'à la réouverture des stations » (crise depuis le 02/12/2026).
+ * Onglet « Pauses » de la feuille privée : du | au | motif | par | mis_le | leve_par | leve_le. Une ligne sans « au » = pause en cours ;
+ * « au » = dernier jour en pause. Les tâches de Claude (RRD Challenge, manquements, objectifs, prime) lisent cet onglet : jours en pause = jours non comptés.
+ * Pendant la pause : pas de rappels automatiques aux stations, pas de rappels de photos ni de rapport sur les téléphones, pas d'objectif du jour,
+ * pas d'alerte de rapport manquant, de photos ou de rapport de camion. L'argent (dépôts, bordereaux, argent à confirmer) reste suivi.
+ * La direction met ou lève la pause dans le tableau de bord, onglet « 🚨 Alertes ». */
+var PAUSE_ONGLET = 'Pauses', PAUSE_ENTETES = ['du', 'au', 'motif', 'par', 'mis_le', 'leve_par', 'leve_le'], PAUSE_CACHE_ = null;
+function pauseJour_(x) { return x instanceof Date ? Utilities.formatDate(x, TZ, 'yyyy-MM-dd') : String(x == null ? '' : x).trim().slice(0, 10); }
+function pauseLire_() {
+  if (PAUSE_CACHE_) return PAUSE_CACHE_;
+  var sh = ss_().getSheetByName(PAUSE_ONGLET);
+  if (!sh || sh.getLastRow() < 2) return (PAUSE_CACHE_ = []);
+  var v = sh.getRange(1, 1, sh.getLastRow(), Math.max(PAUSE_ENTETES.length, sh.getLastColumn())).getValues(), h = v[0].map(function (x) { return String(x).trim(); });
+  PAUSE_CACHE_ = v.slice(1).map(function (r, i) {
+    var o = { _ligne: i + 2 }; h.forEach(function (k, c) { if (k) o[k] = r[c]; });
+    o.du = pauseJour_(o.du); o.au = pauseJour_(o.au); o.motif = String(o.motif || '').trim(); return o;
+  }).filter(function (p) { return /^\d{4}-\d{2}-\d{2}$/.test(p.du) && (!p.au || /^\d{4}-\d{2}-\d{2}$/.test(p.au)); });
+  return PAUSE_CACHE_;
+}
+function pauseActive_() { var auj = msgJour_(0); return pauseLire_().filter(function (p) { return !p.au && p.du <= auj; })[0] || null; }
+function enPause_(d) { return pauseLire_().some(function (p) { return d >= p.du && (!p.au || d <= p.au); }); }
+function pausePourTel_() { var p = pauseActive_(); return p ? { du: p.du, motif: p.motif } : null; }
+function pauseBureau_() {
+  return { pause: pausePourTel_(), pauses: pauseLire_().map(function (p) { return { du: p.du, au: p.au, motif: p.motif, par: String(p.par || ''), leve_par: String(p.leve_par || '') }; }) };
+}
+function pauseRegler_(ctx, p) {
+  var auj = msgJour_(0), dateOk = function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')); };
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    PAUSE_CACHE_ = null;
+    var act = pauseActive_(), sh = camFeuille_(PAUSE_ONGLET, PAUSE_ENTETES);
+    if (p.etat === 'on') {
+      if (act) throw new UserError('Une pause est déjà en cours depuis le ' + jFr_(act.du) + '.');
+      var du = dateOk(p.du) ? String(p.du) : auj;
+      if (du > auj) throw new UserError('Le premier jour de la pause ne peut pas être dans le futur.');
+      var motif = String(p.motif || '').trim().slice(0, 200) || 'Pause';
+      sh.appendRow([du, '', motif, ctx.nom || ctx.id || '', maintenant_(), '', '']);
+      journal_(ctx, 'pause-on', du + ' – ' + motif);
+    } else if (p.etat === 'off') {
+      if (!act) throw new UserError('Aucune pause en cours.');
+      var au = dateOk(p.au) ? String(p.au) : msgJour_(-1);
+      if (au > auj) throw new UserError('Le dernier jour de la pause ne peut pas être dans le futur.');
+      if (au < act.du) throw new UserError('Le dernier jour de la pause ne peut pas être avant son premier jour (' + jFr_(act.du) + ').');
+      var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (x) { return String(x).trim(); });
+      var mettre = function (k, val) { var c = h.indexOf(k); if (c >= 0) sh.getRange(act._ligne, c + 1).setValue(val); };
+      mettre('au', au); mettre('leve_par', ctx.nom || ctx.id || ''); mettre('leve_le', maintenant_());
+      journal_(ctx, 'pause-off', act.du + ' → ' + au);
+    } else throw new UserError('Demande inconnue.');
+  } finally { lock.releaseLock(); }
+  PAUSE_CACHE_ = null;
+  return pauseBureau_();
+}
+
 function rappelsAuto() {
   var props = PropertiesService.getScriptProperties(), auj = msgJour_(0), hm = Utilities.formatDate(new Date(), TZ, 'HH:mm');
   if (props.getProperty('RAPPELS_ARRET') === 'oui' || !reseau_().rappels) return;   // m1.58
+  if (pauseActive_()) return;   // m1.70 : pause en cours (crise) : aucun rappel de dépôt ni d'heures, pas de courriel P1 des dépôts
   if (hm >= '08:45' && hm < '12:00' && props.getProperty('RAPPEL_MATIN') !== auj) { props.setProperty('RAPPEL_MATIN', auj); try { rappelsMatin_(auj); } catch (e) { console.error(e && e.stack || e); } }
   if (hm >= '18:45' && hm < '23:00' && props.getProperty('RAPPEL_SOIR') !== auj) { props.setProperty('RAPPEL_SOIR', auj); try { rappelsSoir_(auj); } catch (e) { console.error(e && e.stack || e); } }
 }
@@ -2900,12 +2956,14 @@ function alertes_() {
   var ajouter = function (titre, niveau, lignes, onglet) { if (lignes.length) out.sections.push({ titre: titre, niveau: niveau, lignes: lignes, onglet: onglet || '' }); };
   var essai = function (f) { try { f(); } catch (e) { console.error(e && e.stack || e); out.sections.push({ titre: 'Erreur de calcul', niveau: 'P3', lignes: [String(e && e.message || e)] }); } };
   var raps = rapportsEffectifs_().filter(function (r) { return !estAnnule(r); });
-  essai(function () {   // rapports manquants
+  var pz = null; essai(function () { var b = pauseBureau_(); out.pause = b.pause; out.pauses = b.pauses; pz = b.pause; });   // m1.70 : pause (crise)
+  if (!pz) essai(function () {   // rapports manquants (m1.70 : les jours en pause ne comptent pas)
     var l = [];
     stationsSuivies_().forEach(function (s) {
-      var code = String(s.code), dern = dernierRapportDe_(code, raps), dd = dern ? iso(dern.date_rapport) : '';
-      if (dd < hier) l.push(String(s.nom) + ' : pas de rapport depuis ' + (dd ? 'le ' + jFr_(dd) : 'toujours') + (dd ? ' (' + sugJours_(dd, auj) + ' jours)' : ''));
-      else if (dd === hier && hm >= '18:30') l.push(String(s.nom) + ' : rapport d\'aujourd\'hui pas encore reçu');
+      var code = String(s.code), dern = dernierRapportDe_(code, raps), dd = dern ? iso(dern.date_rapport) : '', ref = dd;
+      pauseLire_().forEach(function (p) { if (p.au && p.au >= ref && p.du <= sugPlus_(ref || p.du, 1)) ref = p.au; });   // pause juste après le dernier rapport
+      if (ref < hier) l.push(String(s.nom) + ' : pas de rapport depuis ' + (dd ? 'le ' + jFr_(dd) : 'toujours') + (ref !== dd ? ' (pause jusqu\'au ' + jFr_(ref) + ')' : dd ? ' (' + sugJours_(dd, auj) + ' jours)' : ''));
+      else if (ref === hier && hm >= '18:30') l.push(String(s.nom) + ' : rapport d\'aujourd\'hui pas encore reçu');
     });
     ajouter('Rapports de fermeture manquants', 'P1', l, 'rapports');
   });
@@ -2933,11 +2991,11 @@ function alertes_() {
     camReceptionsSeules_(ops).filter(function (x) { return x.camion !== CAM_TEST && sugJours_(x.date, auj) >= 1; }).forEach(function (x) {   // m1.63
       l.push((camDe_(x.camion) || { nom: x.camion }).nom + ' a reçu ' + x.gallons + ' gal le ' + jFr_(x.date) + ' avec le code ' + x.code + ', mais le transfert du camion qui donne n\'est pas arrivé au bureau');
     });
-    camRapportsVue_(msgJour_(-7), hier, '').filter(function (r) { return !r.fait; }).forEach(function (r) { l.push(r.camion_nom + ' – ' + jFr_(r.date) + ' : opérations sans rapport du jour'); });
+    camRapportsVue_(msgJour_(-7), hier, '').filter(function (r) { return !r.fait && !enPause_(r.date); }).forEach(function (r) { l.push(r.camion_nom + ' – ' + jFr_(r.date) + ' : opérations sans rapport du jour'); });   // m1.70 : pas pendant une pause
     camRapportsVue_(msgJour_(-7), hier, '').filter(function (r) { return r.fait && Math.abs(Number(r.difference) || 0) >= 1; }).forEach(function (r) { l.push(r.camion_nom + ' – ' + jFr_(r.date) + ' : écart d\'argent ' + r.difference + ' HTD'); });
     ajouter('Camions', 'P2', l, 'camion');
   });
-  essai(function () {   // photos et manomètre du jour
+  if (!pz) essai(function () {   // photos et manomètre du jour (m1.70 : pas pendant une pause)
     var ps = photosSuivi_({}), l = [];
     ps.stations.filter(function (s) { return s.suivie && s.code !== STATION_FORMATION; }).forEach(function (s) {
       var m = [];

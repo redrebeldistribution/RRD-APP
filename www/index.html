@@ -96,7 +96,7 @@ try { window.Capacitor && Capacitor.Plugins.CapacitorUpdater && Capacitor.Plugin
 <script src="pointage.js?v=5"></script>
 <script>
 /* ======================= Outils ======================= */
-var VERSION_APP = '1.55.0';
+var VERSION_APP = '1.56.0';
 var TZ = 'America/Port-au-Prince', CUTOFF_HOUR = 4;
 var DEV = 'HTD';   // propriétaire 28/11/2026 : partout l'abréviation, jamais « dollars haïtiens » en toutes lettres
 var DEV_SERVEUR = 'dollars haïtiens';   // nom gardé dans les feuilles (anciennes lignes, soldes des camions) : ne pas changer
@@ -159,6 +159,14 @@ var CFG = {
   set: function (k, v) { try { localStorage.setItem('rrd.' + k, JSON.stringify(v)); } catch (e) { } if (CLES_SURES.indexOf(k) >= 0) copieNative(); },
   del: function (k) { try { localStorage.removeItem('rrd.' + k); } catch (e) { } if (CLES_SURES.indexOf(k) >= 0) copieNative(); }
 };
+/* m1.70 : pause (crise de sécurité depuis le 02/12/2026, propriétaire 05/12/2026) : pas de rappels de photos ni de rapport, pas d'objectif du jour.
+ * Le bureau la donne à chaque ouverture (init.pause, null = pas de pause). Avant le serveur m1.70, RRD est en pause depuis le 02/12/2026. */
+function pauseInfo() {
+  var p = CFG.get('pause', undefined);
+  if (p === undefined) return (typeof reseauInfo === 'function' && (reseauInfo() || {}).id === 'RRD') ? { du: '2026-12-02', motif: 'Crise de sécurité' } : null;
+  return p;
+}
+function pauseNoter(d) { if (d && Object.prototype.hasOwnProperty.call(d, 'pause')) { var av = JSON.stringify(CFG.get('pause', undefined)); CFG.set('pause', d.pause || null); if (av !== JSON.stringify(d.pause || null)) ntBientot(); } }
 /* Copie de sécurité dans le stockage natif du téléphone : la mise à jour de l'APK peut vider le stockage web. */
 var NAT = (window.Capacitor && Capacitor.Plugins) || {};
 /* Version web (iPhone, ordinateur) : direction, comptabilité, et une station qui doit utiliser un iPhone pour un temps (propriétaire, 28/11/2026). */
@@ -490,7 +498,7 @@ function accueil() {
         '<button style="margin-top:8px" onclick="refaire(\'' + esc(r.ref) + '\')">Refaire ce rapport</button> <button class="sec" style="margin-top:8px" onclick="vuRejet(\'' + esc(r.ref) + '\')">J\'ai compris</button></div>';
     });
     rejetes.forEach(function (r) { h += '<div class="err">❌ Rapport ' + esc(r.ref) + ' (' + dfr(r.date) + ') refusé par le serveur :\n' + esc(r.erreur || '') + '\n<button class="sec" style="margin-top:8px" onclick="vuRejet(\'' + esc(r.ref) + '\')">J\'ai compris</button></div>'; });
-    h += objCarte();   // m1.52 : objectif du jour (seulement le chiffre du jour)
+    if (!pauseInfo()) h += objCarte();   // m1.52 : objectif du jour (seulement le chiffre du jour) ; m1.70 : pas pendant une pause
     h += ptAccueilHtml();   // m1.64 : pointage des employés
     if (!fonc('rapport')) { }   // m1.48 : pas de rapport sur ce téléphone
     else if (j.periodes.length) {
@@ -825,7 +833,7 @@ function synchroniser(manuel, ageMax) {
   var lire = manuel || !S.init || age > (ageMax || 10 * 60000) || age < 0;
   (lire ? api('init') : Promise.resolve(null)).then(function (d) {
     if (!d) return;
-    S.en_ligne = true; S.init = d; CFG.set('init', d); CFG.set('init_le', maintenant()); CFG.set('init_ms', Date.now()); CFG.set('champs', d.champs); CFG.set('noms', d.noms_connus || []);
+    S.en_ligne = true; S.init = d; pauseNoter(d); CFG.set('init', d); CFG.set('init_le', maintenant()); CFG.set('init_ms', Date.now()); CFG.set('champs', d.champs); CFG.set('noms', d.noms_connus || []);
     if (d.station) CFG.set('station', d.station);
     var avant = JSON.stringify(CFG.get('fonctions', null));
     if (Array.isArray(d.fonctions)) CFG.set('fonctions', d.fonctions);
@@ -1147,7 +1155,7 @@ function cmActualiser(manuel) {
   cmEnvoyer().then(function () { return api('init'); }).then(function (d) {
     majNet('● en ligne');
     if (d.mode !== 'camion') return;
-    CM.d = d; CFG.set('camInit', d); CFG.set('camion', d.camion);
+    pauseNoter(d); CM.d = d; CFG.set('camInit', d); CFG.set('camion', d.camion);
     if (manuel) { if (S.ecran === 'camion') camAccueil('À jour.'); } else fond('camion', function () { camAccueil(); });
     cmSugCharger(); msgCharger(manuel);
   }).catch(function (e) {
@@ -1839,7 +1847,8 @@ function ntPlanifier() {
         (!!srv && date === jh.date && Object.keys(srv.faits).some(function (k) { return (h === null || Number(k) === h) && srv.faits[k].indexOf(type) >= 0; }));
     };
     var nfP = fonc('photos'), nfR = fonc('rapport');   // m1.48 : pas de rappel pour une fonction fermée sur ce téléphone
-    for (var d = 0; d < 3 && !camion; d++) {
+    var pz = pauseInfo();   // m1.70 : pendant une pause, pas de rappels de photos ni de rapport (les messages de la direction restent)
+    for (var d = 0; d < 3 && !camion && !pz; d++) {
       var date = jourPlus(jh.date, d);
       if (suivie && nfP) PH_HEURES.forEach(function (h) {
         if (types.every(function (t) { return fait(date, h, t); })) return;
@@ -2137,7 +2146,7 @@ function demarrerDirection(msg) {
   api('init').then(function (d) {
     majNet('● en ligne');
     if (!d.utilisateur) { CFG.set('role', ''); return accueil(); }
-    D = d; tableau(T.onglet || 'rapports'); chDemarrer();
+    D = d; pauseNoter(d); tableau(T.onglet || 'rapports'); chDemarrer();
   }).catch(function (e) {
     majNet('○ hors ligne');
     if (e.code === 'NON_ENREGISTRE' || e.code === 'DESACTIVE') { CFG.set('jeton', ''); CFG.set('role', ''); return ecranEnregistrer(e.erreur); }
@@ -2758,13 +2767,32 @@ function depCharger() {
 function ongletAlertes() {
   call('alertes').then(function (d) {
     var coul = { P1: 'var(--bad)', P2: 'var(--warn)', P3: 'var(--mut, #888)' };
-    var h = entete() + '<div class="card"><b>' + (d.total ? d.total + ' point(s) à regarder' : '✅ Rien à signaler') + '</b><div class="mut">Calculé le ' + esc(dfr(d.calcule_le.slice(0, 10)).slice(0, 5) + ' à ' + d.calcule_le.slice(11, 16)) + '. P1 = urgent, P2 = à faire aujourd\'hui, P3 = à surveiller.</div></div>';
+    pauseNoter(d);
+    var h = entete() + pauseCarte(d) + '<div class="card"><b>' + (d.total ? d.total + ' point(s) à regarder' : '✅ Rien à signaler') + '</b><div class="mut">Calculé le ' + esc(dfr(d.calcule_le.slice(0, 10)).slice(0, 5) + ' à ' + d.calcule_le.slice(11, 16)) + '. P1 = urgent, P2 = à faire aujourd\'hui, P3 = à surveiller.</div></div>';
     d.sections.forEach(function (s) {
       h += '<div class="card" style="border-left:5px solid ' + (coul[s.niveau] || '#888') + '"><div class="row"><div><b>' + esc(s.titre) + '</b> <span class="badge">' + esc(s.niveau) + '</span></div>' + (s.onglet ? '<div><button class="sec" style="padding:6px 10px" onclick="tableau(\'' + esc(s.onglet) + '\')">Ouvrir</button></div>' : '') + '</div>' +
         s.lignes.map(function (l) { return '<div style="margin-top:4px">• ' + esc(l) + '</div>'; }).join('') + '</div>';
     });
     view(h, '<button class="sec" onclick="tableau(\'alertes\')">🔄 Actualiser</button>');
   }).catch(errTab);
+}
+/* ----- m1.70 : pause des rappels et du suivi (crise, fermeture) : la direction la met et la lève ici ----- */
+function pauseCarte(d) {
+  if (!Object.prototype.hasOwnProperty.call(d, 'pause')) return '';   // serveur d'avant m1.70
+  var dir = D.utilisateur.role === 'management', auj = d.aujourdhui || D.aujourdhui, hier = jourPlus(auj, -1), p = d.pause;
+  var passees = (d.pauses || []).filter(function (x) { return x.au; }).slice(-3).map(function (x) { return 'Pause du ' + dfr(x.du) + ' au ' + dfr(x.au) + (x.motif ? ' (' + esc(x.motif) + ')' : ''); });
+  if (p) return '<div class="card" style="border-left:5px solid var(--warn)"><b>⏸ Pause en cours depuis le ' + dfr(p.du) + '</b>' + (p.motif ? ' — ' + esc(p.motif) : '') +
+    '<div class="mut">Aucun rappel aux stations (dépôt, rapport, photos), pas d\'objectif du jour, pas d\'alerte de rapport, de photos ou de rapport de camion. Ces jours ne comptent pas (RRD Challenge, manquements, objectifs, prime). L\'argent (dépôts, bordereaux) reste suivi.</div>' +
+    (dir ? '<label for="pzAu">Dernier jour en pause</label><input id="pzAu" type="date" value="' + esc(hier) + '"><button style="margin-top:8px;width:100%" onclick="pauseRegler(\'off\')">▶️ Les stations rouvrent : lever la pause</button>' : '') + '</div>';
+  return dir ? '<details class="card"><summary>⏸ Mettre en pause les rappels et le suivi (crise, fermeture)</summary>' +
+    '<label for="pzDu">Premier jour en pause</label><input id="pzDu" type="date" value="' + esc(auj) + '">' +
+    '<label for="pzMotif">Raison</label><input id="pzMotif" type="text" maxlength="200" placeholder="ex. crise de sécurité">' +
+    '<button style="margin-top:8px;width:100%" onclick="pauseRegler(\'on\')">⏸ Mettre en pause</button>' + (passees.length ? '<div class="mut" style="margin-top:6px">' + passees.join('<br>') + '</div>' : '') + '</details>' : '';
+}
+function pauseRegler(etat) {
+  var p = etat === 'on' ? { etat: 'on', du: ($('pzDu') || {}).value || '', motif: ($('pzMotif') || {}).value || '' } : { etat: 'off', au: ($('pzAu') || {}).value || '' };
+  if (!confirm(etat === 'on' ? 'Arrêter les rappels et le suivi à partir du ' + dfr(p.du || D.aujourdhui) + ' ?' : 'Lever la pause ? Les rappels et le suivi reprennent dès aujourd\'hui.')) return;
+  call('pauseRegler', p).then(function () { tableau('alertes'); }).catch(function (e) { alerte(e.erreur || 'Pas de connexion.'); });
 }
 /* ----- m1.47 : demandes de livraison en vrac (site) ----- */
 function livCharger() {
